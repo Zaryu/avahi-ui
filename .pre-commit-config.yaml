@@ -36,4 +36,4 @@ repos:
         name: ShellCheck scripts
         entry: shellcheck
         language: system
-        files: ^(scripts/.*\.sh|\.githooks/.*|deploy/.*\.sh)$
+        files: ^(scripts/.*\.sh|\.githooks/.*|deploy/.*\.sh|ct/.*\.sh|install/.*\.sh)$

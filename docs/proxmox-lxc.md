@@ -4,6 +4,21 @@ This guide covers creating an unprivileged Debian 13 (Trixie) LXC container on P
 
 ---
 
+## Quick Install (Proxmox Community-Scripts Style)
+
+To create and provision a Debian 13 LXC automatically from the **Proxmox VE host shell** (using the `community-scripts/core` engine with `ct/avahi-ui.sh` and `install/avahi-ui-install.sh`):
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
+```
+
+After installation:
+- Add any extra VLAN vNICs (`net1`, `net2`, …) in the Proxmox Web UI (**Network → Add**).
+- Retrieve the first-run bootstrap token inside the LXC via `cat /etc/avahi-ui/bootstrap.token` and visit `http://<lxc-ip>:8080/setup`.
+- Run `update` inside the LXC shell anytime to pull the latest `main` commit and rebuild.
+
+---
+
 ## 1. Container Sizing & Template
 
 - **OS Template**: Debian 13 (`debian-13-standard`)

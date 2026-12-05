@@ -29,7 +29,17 @@ A web management console and cross-VLAN **mDNS Policy Reflector** for **Avahi** 
 
 ## Proxmox VE Debian 13 LXC Quickstart
 
-Inside a Debian 13 LXC container:
+### Option A: Proxmox Community-Scripts Style One-Liner (Proxmox VE Host Shell)
+
+Run directly in the **Proxmox VE host shell** to create an unprivileged Debian 13 LXC and install Avahi-UI automatically:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
+```
+
+Once created, attach additional VLAN interfaces (`net1`, `net2`, …) to the container in the Proxmox Web UI and run `update` inside the LXC whenever you want to pull updates.
+
+### Option B: Inside an Existing Debian 13 LXC Container
 
 ```bash
 git clone https://github.com/Zaryu/avahi-ui.git
