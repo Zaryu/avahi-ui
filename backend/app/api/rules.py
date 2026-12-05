@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
     FilterSettingsUpdateRequest,
+    RepeaterCreateRequest,
+    RepeaterOut,
+    RepeaterUpdateRequest,
     RuleCreateRequest,
     RuleOut,
     RuleReorderRequest,
@@ -29,7 +32,7 @@ from app.auth.dependencies import (
 )
 from app.auth.sessions import get_client_ip
 from app.avahi.config_manager import AvahiConfigError, AvahiConfigManager
-from app.db.models import AppSetting, FilterRule, RuleHistory
+from app.db.models import AppSetting, FilterRule, InterfaceRepeater, RuleHistory
 from app.mdns_filter.engine import (
     RULE_PRESETS,
     EvaluationContext,
@@ -37,7 +40,11 @@ from app.mdns_filter.engine import (
     RuleSpec,
     compile_native_avahi_reflect_filters,
 )
-from app.mdns_filter.reflector import MdnsPolicyReflector
+from app.mdns_filter.reflector import (
+    MdnsPolicyReflector,
+    collect_repeater_interfaces,
+    find_matching_repeater,
+)
 
 router = APIRouter(tags=["rules"])
 
@@ -82,23 +89,246 @@ def _validate_cidrs(cidrs: list[str]) -> list[str]:
     return cleaned
 
 
+async def _get_enabled_repeaters(db: AsyncSession) -> list[InterfaceRepeater]:
+    stmt = (
+        select(InterfaceRepeater)
+        .where(InterfaceRepeater.enabled.is_(True))
+        .order_by(InterfaceRepeater.id.asc())
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _build_native_preview(db: AsyncSession) -> dict[str, Any]:
+    rules_stmt = select(FilterRule).order_by(FilterRule.priority.asc(), FilterRule.id.asc())
+    rules = (await db.execute(rules_stmt)).scalars().all()
+    compiled = compile_native_avahi_reflect_filters([RuleSpec.from_orm(r) for r in rules])
+    enabled_repeaters = await _get_enabled_repeaters(db)
+    repeater_ifaces = collect_repeater_interfaces(enabled_repeaters)
+    warnings = list(compiled["warnings"])
+    if len(repeater_ifaces) < 2:
+        warnings.append(
+            "No enabled interface repeaters configured; Avahi native reflector remains "
+            "disabled (enable-reflector=no)."
+        )
+    else:
+        if any(not rep.bidirectional for rep in enabled_repeaters):
+            warnings.append(
+                "One-way interface repeaters become bidirectional in Native Avahi mode "
+                "(use Policy Reflector mode for one-way reflection)."
+            )
+        if len(repeater_ifaces) > 2:
+            warnings.append(
+                "Native Avahi reflects across all participating interfaces in allow-interfaces; "
+                "per-pair isolation requires Policy Reflector mode."
+            )
+    return {
+        "reflect_filters": list(compiled["reflect_filters"]),
+        "warnings": warnings,
+        "active_repeaters_count": len(enabled_repeaters),
+        "repeater_interfaces": repeater_ifaces,
+    }
+
+
 async def _sync_native_filters_if_needed(request: Request, db: AsyncSession) -> list[str]:
     reflector: MdnsPolicyReflector = request.app.state.reflector
     cfg_mgr: AvahiConfigManager = request.app.state.avahi_config_mgr
     mode, _ = await reflector.get_policy_settings(db)
     if mode != "native_avahi":
         return []
-    stmt = select(FilterRule).order_by(FilterRule.priority.asc(), FilterRule.id.asc())
-    rules = (await db.execute(stmt)).scalars().all()
-    compiled = compile_native_avahi_reflect_filters([RuleSpec.from_orm(r) for r in rules])
+    preview = await _build_native_preview(db)
     try:
-        await cfg_mgr.set_reflector_directives(
-            enable_reflector=True,
-            reflect_filters=compiled["reflect_filters"],
-        )
+        if len(preview["repeater_interfaces"]) >= 2:
+            await cfg_mgr.set_reflector_directives(
+                enable_reflector=True,
+                reflect_filters=preview["reflect_filters"],
+                allow_interfaces=preview["repeater_interfaces"],
+            )
+        else:
+            await cfg_mgr.set_reflector_directives(
+                enable_reflector=False,
+                reflect_filters=preview["reflect_filters"],
+            )
     except AvahiConfigError as exc:
         raise HTTPException(status_code=500, detail=exc.message) from exc
-    return list(compiled["warnings"])
+    return list(preview["warnings"])
+
+
+def _repeater_to_out(rep: InterfaceRepeater) -> RepeaterOut:
+    return RepeaterOut.model_validate(rep)
+
+
+async def _validate_repeater_pair(
+    db: AsyncSession,
+    *,
+    src_iface: str,
+    dst_iface: str,
+    bidirectional: bool,
+    exclude_id: int | None = None,
+) -> None:
+    if src_iface == dst_iface:
+        raise HTTPException(
+            status_code=422, detail="Source and target interfaces must be different."
+        )
+    stmt = select(InterfaceRepeater)
+    if exclude_id is not None:
+        stmt = stmt.where(InterfaceRepeater.id != exclude_id)
+    existing = (await db.execute(stmt)).scalars().all()
+    for rep in existing:
+        if rep.source_interface == src_iface and rep.target_interface == dst_iface:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A repeater for {src_iface} -> {dst_iface} already exists.",
+            )
+        if (
+            rep.source_interface == dst_iface
+            and rep.target_interface == src_iface
+            and (rep.bidirectional or bidirectional)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Conflicts with existing repeater '{rep.name}' "
+                    f"({rep.source_interface} / {rep.target_interface})."
+                ),
+            )
+
+
+@router.get("/repeaters", response_model=list[RepeaterOut])
+async def list_repeaters(
+    _ctx: AuthContext = Depends(require_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[RepeaterOut]:
+    rows = (
+        await db.execute(select(InterfaceRepeater).order_by(InterfaceRepeater.id.asc()))
+    ).scalars().all()
+    return [_repeater_to_out(r) for r in rows]
+
+
+@router.post("/repeaters", response_model=RepeaterOut, status_code=201)
+async def create_repeater(
+    payload: RepeaterCreateRequest,
+    request: Request,
+    ctx: AuthContext = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> RepeaterOut:
+    src_iface = payload.source_interface.strip()
+    dst_iface = payload.target_interface.strip()
+    await _validate_repeater_pair(
+        db,
+        src_iface=src_iface,
+        dst_iface=dst_iface,
+        bidirectional=payload.bidirectional,
+    )
+    arrow = "↔" if payload.bidirectional else "→"
+    name = payload.name.strip() or f"{src_iface} {arrow} {dst_iface}"
+    rep = InterfaceRepeater(
+        name=name,
+        description=payload.description.strip(),
+        source_interface=src_iface,
+        target_interface=dst_iface,
+        bidirectional=payload.bidirectional,
+        enabled=payload.enabled,
+    )
+    db.add(rep)
+    await db.commit()
+    await db.refresh(rep)
+    await _sync_native_filters_if_needed(request, db)
+    await request.app.state.reflector.start()
+    await record_audit_log(
+        db,
+        event_type="repeater_created",
+        target=rep.name,
+        actor=ctx.user,
+        ip_address=get_client_ip(request, request.app.state.settings),
+        details={
+            "id": rep.id,
+            "source_interface": rep.source_interface,
+            "target_interface": rep.target_interface,
+            "bidirectional": rep.bidirectional,
+            "enabled": rep.enabled,
+        },
+    )
+    return _repeater_to_out(rep)
+
+
+@router.put("/repeaters/{repeater_id}", response_model=RepeaterOut)
+async def update_repeater(
+    repeater_id: int,
+    payload: RepeaterUpdateRequest,
+    request: Request,
+    ctx: AuthContext = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> RepeaterOut:
+    rep = (
+        await db.execute(select(InterfaceRepeater).where(InterfaceRepeater.id == repeater_id))
+    ).scalar_one_or_none()
+    if rep is None:
+        raise HTTPException(status_code=404, detail="Repeater not found.")
+
+    src_iface = payload.source_interface.strip()
+    dst_iface = payload.target_interface.strip()
+    await _validate_repeater_pair(
+        db,
+        src_iface=src_iface,
+        dst_iface=dst_iface,
+        bidirectional=payload.bidirectional,
+        exclude_id=repeater_id,
+    )
+    arrow = "↔" if payload.bidirectional else "→"
+    rep.name = payload.name.strip() or f"{src_iface} {arrow} {dst_iface}"
+    rep.description = payload.description.strip()
+    rep.source_interface = src_iface
+    rep.target_interface = dst_iface
+    rep.bidirectional = payload.bidirectional
+    rep.enabled = payload.enabled
+
+    await db.commit()
+    await db.refresh(rep)
+    await _sync_native_filters_if_needed(request, db)
+    await request.app.state.reflector.start()
+    await record_audit_log(
+        db,
+        event_type="repeater_updated",
+        target=rep.name,
+        actor=ctx.user,
+        ip_address=get_client_ip(request, request.app.state.settings),
+        details={
+            "id": rep.id,
+            "source_interface": rep.source_interface,
+            "target_interface": rep.target_interface,
+            "bidirectional": rep.bidirectional,
+            "enabled": rep.enabled,
+        },
+    )
+    return _repeater_to_out(rep)
+
+
+@router.delete("/repeaters/{repeater_id}")
+async def delete_repeater(
+    repeater_id: int,
+    request: Request,
+    ctx: AuthContext = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    rep = (
+        await db.execute(select(InterfaceRepeater).where(InterfaceRepeater.id == repeater_id))
+    ).scalar_one_or_none()
+    if rep is None:
+        raise HTTPException(status_code=404, detail="Repeater not found.")
+    name = rep.name
+    await db.delete(rep)
+    await db.commit()
+    await _sync_native_filters_if_needed(request, db)
+    await request.app.state.reflector.start()
+    await record_audit_log(
+        db,
+        event_type="repeater_deleted",
+        target=name,
+        actor=ctx.user,
+        ip_address=get_client_ip(request, request.app.state.settings),
+        details={"id": repeater_id},
+    )
+    return {"ok": True}
 
 
 @router.get("/rules/presets")
@@ -114,14 +344,14 @@ async def get_filter_settings(
 ) -> dict[str, Any]:
     reflector: MdnsPolicyReflector = request.app.state.reflector
     filter_mode, default_policy = await reflector.get_policy_settings(db)
-    stmt = select(FilterRule).order_by(FilterRule.priority.asc(), FilterRule.id.asc())
-    rules = (await db.execute(stmt)).scalars().all()
-    compiled = compile_native_avahi_reflect_filters([RuleSpec.from_orm(r) for r in rules])
+    preview = await _build_native_preview(db)
     return {
         "filter_mode": filter_mode,
         "default_policy": default_policy,
-        "native_reflect_filters": compiled["reflect_filters"],
-        "native_warnings": compiled["warnings"],
+        "native_reflect_filters": preview["reflect_filters"],
+        "native_warnings": preview["warnings"],
+        "active_repeaters_count": preview["active_repeaters_count"],
+        "repeater_interfaces": preview["repeater_interfaces"],
     }
 
 
@@ -147,18 +377,22 @@ async def update_filter_settings(
 
     reflector: MdnsPolicyReflector = request.app.state.reflector
     cfg_mgr: AvahiConfigManager = request.app.state.avahi_config_mgr
-    stmt = select(FilterRule).order_by(FilterRule.priority.asc(), FilterRule.id.asc())
-    rules = (await db.execute(stmt)).scalars().all()
-    compiled = compile_native_avahi_reflect_filters([RuleSpec.from_orm(r) for r in rules])
+    preview = await _build_native_preview(db)
 
     if payload.sync_avahi_config:
         try:
             if payload.filter_mode == "policy_reflector":
                 await cfg_mgr.set_reflector_directives(enable_reflector=False)
-            else:
+            elif len(preview["repeater_interfaces"]) >= 2:
                 await cfg_mgr.set_reflector_directives(
                     enable_reflector=True,
-                    reflect_filters=compiled["reflect_filters"],
+                    reflect_filters=preview["reflect_filters"],
+                    allow_interfaces=preview["repeater_interfaces"],
+                )
+            else:
+                await cfg_mgr.set_reflector_directives(
+                    enable_reflector=False,
+                    reflect_filters=preview["reflect_filters"],
                 )
         except AvahiConfigError as exc:
             raise HTTPException(status_code=500, detail=exc.message) from exc
@@ -178,8 +412,10 @@ async def update_filter_settings(
     return {
         "filter_mode": payload.filter_mode,
         "default_policy": payload.default_policy,
-        "native_reflect_filters": compiled["reflect_filters"],
-        "native_warnings": compiled["warnings"],
+        "native_reflect_filters": preview["reflect_filters"],
+        "native_warnings": preview["warnings"],
+        "active_repeaters_count": preview["active_repeaters_count"],
+        "repeater_interfaces": preview["repeater_interfaces"],
         "reflector_status": reflector.socket_status,
     }
 
@@ -228,6 +464,25 @@ async def simulate_rule_evaluation(
 ) -> dict[str, Any]:
     reflector: MdnsPolicyReflector = request.app.state.reflector
     filter_mode, default_policy = await reflector.get_policy_settings(db)
+    src_iface = payload.src_interface.strip()
+    dst_iface = payload.dst_interface.strip()
+
+    enabled_repeaters = await _get_enabled_repeaters(db)
+    matched_rep = find_matching_repeater(enabled_repeaters, src_iface, dst_iface)
+    if matched_rep is None:
+        return {
+            "filter_mode": filter_mode,
+            "default_policy": default_policy,
+            "final_action": "blocked",
+            "matched_rule_id": None,
+            "matched_rule_name": "No Interface Repeater Configured",
+            "matched_default_policy": False,
+            "repeater_configured": False,
+            "matched_repeater": None,
+            "logged_rules": [],
+            "trace": [],
+        }
+
     rules_stmt = select(FilterRule).order_by(
         FilterRule.priority.asc(), FilterRule.id.asc()
     )
@@ -235,8 +490,8 @@ async def simulate_rule_evaluation(
     specs = [RuleSpec.from_orm(r) for r in orm_rules]
 
     ctx = EvaluationContext(
-        src_interface=payload.src_interface.strip(),
-        dst_interface=payload.dst_interface.strip(),
+        src_interface=src_iface,
+        dst_interface=dst_iface,
         src_ip=payload.src_ip.strip(),
         service_type=payload.service_type.strip() if payload.service_type else None,
         instance_name=payload.instance_name.strip() if payload.instance_name else None,
@@ -255,6 +510,12 @@ async def simulate_rule_evaluation(
             else f"Default Policy ({default_policy.upper()})"
         ),
         "matched_default_policy": result.matched_default_policy,
+        "repeater_configured": True,
+        "matched_repeater": {
+            "id": matched_rep.id,
+            "name": matched_rep.name,
+            "bidirectional": matched_rep.bidirectional,
+        },
         "logged_rules": [{"id": r.id, "name": r.name} for r in result.logged_rules],
         "trace": [step.to_dict() for step in result.trace],
     }

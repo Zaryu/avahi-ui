@@ -52,6 +52,8 @@ export interface DashboardSummary {
     default_policy: DefaultPolicy;
     running: boolean;
     status: string;
+    active_repeaters_count: number;
+    repeater_interfaces: string[];
   };
   interfaces_total: number;
   interfaces_usable: number;
@@ -126,6 +128,8 @@ export interface MdnsStatus {
     default_policy: DefaultPolicy;
     running: boolean;
     status: string;
+    active_repeaters_count: number;
+    repeater_interfaces: string[];
   };
 }
 
@@ -270,6 +274,27 @@ export interface RulePreset extends Omit<RulePayload, "priority" | "enabled"> {
   id: string;
 }
 
+export interface InterfaceRepeater {
+  id: number;
+  name: string;
+  description: string;
+  source_interface: string;
+  target_interface: string;
+  bidirectional: boolean;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RepeaterPayload {
+  name: string;
+  description: string;
+  source_interface: string;
+  target_interface: string;
+  bidirectional: boolean;
+  enabled: boolean;
+}
+
 export interface RuleSimulateResult {
   filter_mode: FilterMode;
   default_policy: DefaultPolicy;
@@ -277,6 +302,12 @@ export interface RuleSimulateResult {
   matched_rule_id: number | null;
   matched_rule_name: string;
   matched_default_policy: boolean;
+  repeater_configured: boolean;
+  matched_repeater: {
+    id: number;
+    name: string;
+    bidirectional: boolean;
+  } | null;
   logged_rules: Array<{ id: number | null; name: string }>;
   trace: Array<{
     rule_id: number | null;
@@ -293,6 +324,8 @@ export interface FilterSettings {
   default_policy: DefaultPolicy;
   native_reflect_filters: string[];
   native_warnings: string[];
+  active_repeaters_count?: number;
+  repeater_interfaces?: string[];
   reflector_status?: string;
 }
 

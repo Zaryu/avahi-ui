@@ -12,8 +12,16 @@ To create and provision a Debian 13 LXC automatically from the **Proxmox VE host
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
 ```
 
+During **Advanced Install**, the wizard asks if you want to configure additional network interfaces (`net1`, `net2`, ...) with custom bridges/SDN vnets, VLAN tags (`1-4094`), IPv4/IPv6 settings, and optional MAC/MTU/firewall options. For non-interactive multi-NIC provisioning, pass semicolon-separated specs:
+
+```bash
+var_extra_nets="name=eth1,bridge=vmbr0,tag=20,ip=192.168.20.2/24;name=eth2,bridge=vmbr0,tag=30,ip=dhcp" \
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
+```
+
 After installation:
-- Add any extra VLAN vNICs (`net1`, `net2`, …) in the Proxmox Web UI (**Network → Add**).
+- **No repeating by default**: Both `avahi-daemon` (`enable-reflector=no`) and Avahi-UI keep cross-interface mDNS repeating disabled until you explicitly add **Interface Repeaters** in the Web UI (**Filter Rules** or **mDNS & Avahi -> Interface Repeaters**).
+- Add or modify extra VLAN vNICs (`net1`, `net2`, …) anytime in the Proxmox Web UI (**Network → Add**).
 - Retrieve the first-run bootstrap token inside the LXC via `cat /etc/avahi-ui/bootstrap.token` and visit `http://<lxc-ip>:8080/setup`.
 - Run `update` inside the LXC shell anytime to pull the latest `main` commit and rebuild.
 

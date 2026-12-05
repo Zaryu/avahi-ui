@@ -10,10 +10,12 @@ import type {
   FilterRule,
   FilterSettings,
   InterfaceInfo,
+  InterfaceRepeater,
   LiveMdnsService,
   MdnsHistoryResponse,
   MdnsStatus,
   OidcSettings,
+  RepeaterPayload,
   RetentionResponse,
   RetentionSettings,
   RuleHistoryResponse,
@@ -238,7 +240,20 @@ export const api = {
       body: JSON.stringify({ hosts: hosts.map(({ ip, hostname }) => ({ ip, hostname })) }),
     }),
 
-  // Rules & Rule History
+  // Repeaters, Rules & Rule History
+  listRepeaters: () => apiFetch<InterfaceRepeater[]>("/repeaters"),
+  createRepeater: (payload: RepeaterPayload) =>
+    apiFetch<InterfaceRepeater>("/repeaters", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateRepeater: (repeaterId: number, payload: RepeaterPayload) =>
+    apiFetch<InterfaceRepeater>(`/repeaters/${repeaterId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteRepeater: (repeaterId: number) =>
+    apiFetch<{ ok: boolean }>(`/repeaters/${repeaterId}`, { method: "DELETE" }),
   listRules: () => apiFetch<FilterRule[]>("/rules"),
   getRulePresets: () => apiFetch<RulePreset[]>("/rules/presets"),
   createRule: (payload: RulePayload) =>

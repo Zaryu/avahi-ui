@@ -27,6 +27,7 @@ import {
 import { api } from "../api/client";
 import type { DefaultPolicy, FilterMode, FilterRule, RulePayload } from "../api/types";
 import { ActionBadge, formatDateTime } from "../components/Badges";
+import { RepeaterManager } from "../components/RepeaterManager";
 import { RuleModal } from "../components/RuleModal";
 import { RuleSimulator } from "../components/RuleSimulator";
 import { useAuth } from "../hooks/useAuth";
@@ -323,7 +324,7 @@ export function RulesPage() {
 
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-              Default Fallback Policy
+              Default Fallback Policy (when a Repeater matches)
             </div>
             <select
               disabled={!isAdmin || settingsMut.isPending}
@@ -336,7 +337,7 @@ export function RulesPage() {
               }
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-medium"
             >
-              <option value="allow">ALLOW unmatched traffic</option>
+              <option value="allow">ALLOW unmatched traffic on configured repeaters</option>
               <option value="block">BLOCK unmatched traffic (Zero-Trust)</option>
             </select>
           </div>
@@ -344,9 +345,11 @@ export function RulesPage() {
 
         <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
           <Sparkles className="h-4 w-4 text-sky-500" />
-          Rules are evaluated top-to-bottom; first ALLOW or BLOCK match wins.
+          Traffic only crosses interfaces linked by an active Repeater; matching rules evaluate top-to-bottom.
         </div>
       </div>
+
+      <RepeaterManager interfaces={interfacesQ.data || []} />
 
       {filterSettings?.filter_mode === "native_avahi" &&
         filterSettings.native_warnings.length > 0 && (

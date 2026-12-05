@@ -24,7 +24,7 @@ from app.auth.oidc import OidcError, OidcService, validate_issuer_url
 from app.auth.sessions import get_client_ip
 from app.avahi.services_manager import AvahiStaticManager
 from app.config import SecretBox, Settings
-from app.db.models import AppSetting, AuditLog, FilterRule, OidcProvider
+from app.db.models import AppSetting, AuditLog, FilterRule, InterfaceRepeater, OidcProvider
 from app.db.retention import get_db_stats, get_retention_settings, prune_old_data
 from app.security.redaction import redact_dict
 
@@ -238,6 +238,9 @@ async def export_redacted_backup(
 
     rules_stmt = select(FilterRule).order_by(FilterRule.priority.asc(), FilterRule.id.asc())
     rules = (await db.execute(rules_stmt)).scalars().all()
+    repeaters = (
+        await db.execute(select(InterfaceRepeater).order_by(InterfaceRepeater.id.asc()))
+    ).scalars().all()
     settings_rows = (await db.execute(select(AppSetting))).scalars().all()
     provider = await oidc_service.get_provider(db)
 
@@ -250,6 +253,18 @@ async def export_redacted_backup(
     )
 
     payload = {
+        "repeaters": [
+            {
+                "id": rep.id,
+                "name": rep.name,
+                "description": rep.description,
+                "source_interface": rep.source_interface,
+                "target_interface": rep.target_interface,
+                "bidirectional": rep.bidirectional,
+                "enabled": rep.enabled,
+            }
+            for rep in repeaters
+        ],
         "rules": [
             {
                 "name": r.name,

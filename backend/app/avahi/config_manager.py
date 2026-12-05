@@ -304,6 +304,7 @@ class AvahiConfigManager:
         *,
         enable_reflector: bool,
         reflect_filters: list[str] | None = None,
+        allow_interfaces: list[str] | None = None,
     ) -> dict[str, Any]:
         sections = self.read_structured()
         reflector = sections.setdefault("reflector", {})
@@ -314,4 +315,12 @@ class AvahiConfigManager:
                 reflector["reflect-filters"] = ", ".join(cleaned)
             else:
                 reflector.pop("reflect-filters", None)
+        if allow_interfaces is not None:
+            server = sections.setdefault("server", {})
+            cleaned_ifaces = list(dict.fromkeys(i.strip() for i in allow_interfaces if i.strip()))
+            if cleaned_ifaces:
+                server["allow-interfaces"] = ", ".join(cleaned_ifaces)
+                server.pop("deny-interfaces", None)
+            else:
+                server.pop("allow-interfaces", None)
         return await self.apply_sections(sections, reload_service=True)

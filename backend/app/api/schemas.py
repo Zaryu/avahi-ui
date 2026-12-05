@@ -144,6 +144,41 @@ class FilterSettingsUpdateRequest(BaseModel):
     sync_avahi_config: bool = True
 
 
+class RepeaterBase(BaseModel):
+    name: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=500)
+    source_interface: str = Field(
+        min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]{1,32}$"
+    )
+    target_interface: str = Field(
+        min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]{1,32}$"
+    )
+    bidirectional: bool = True
+    enabled: bool = True
+
+
+class RepeaterCreateRequest(RepeaterBase):
+    pass
+
+
+class RepeaterUpdateRequest(RepeaterBase):
+    pass
+
+
+class RepeaterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str
+    source_interface: str
+    target_interface: str
+    bidirectional: bool
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 class OidcSettingsOut(BaseModel):
     enabled: bool
     display_name: str

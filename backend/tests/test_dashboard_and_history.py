@@ -20,6 +20,20 @@ async def test_dashboard_rule_history_export_and_retention(
     ac, auth = admin_client
     csrf = auth["csrf_token"]
 
+    # Create repeaters so reflector evaluates and forwards across eth0 <-> eth1 and eth2 <-> eth0
+    for src_if, dst_if in (("eth1", "eth0"), ("eth2", "eth0")):
+        rep = await ac.post(
+            "/api/v1/repeaters",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "source_interface": src_if,
+                "target_interface": dst_if,
+                "bidirectional": True,
+                "enabled": True,
+            },
+        )
+        assert rep.status_code == 201
+
     # Create allow and block rules
     await ac.post(
         "/api/v1/rules",
@@ -65,6 +79,7 @@ async def test_dashboard_rule_history_export_and_retention(
     assert summary["allowed_count"] >= 1
     assert summary["blocked_count"] >= 1
     assert summary["active_services_count"] >= 2
+    assert summary["reflector"]["active_repeaters_count"] == 2
 
     # Timeseries & breakdowns
     ts = (await ac.get("/api/v1/dashboard/timeseries?range=1h")).json()
@@ -100,6 +115,7 @@ async def test_dashboard_rule_history_export_and_retention(
     export_resp = await ac.get("/api/v1/settings/export")
     assert export_resp.status_code == 200
     assert "rules" in export_resp.json()
+    assert len(export_resp.json()["repeaters"]) == 2
 
     # Retention pruning deletes aged rows
     old_ts = utcnow() - timedelta(days=30)

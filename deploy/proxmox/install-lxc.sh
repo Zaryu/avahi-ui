@@ -154,6 +154,27 @@ EOF
 fi
 
 # Run initial config/key check as avahi-ui user
+if [ ! -f "$DATA_DIR/avahi-ui.db" ]; then
+  # Fresh install: ensure avahi-daemon does not reflect mDNS by default
+  python3 - <<'PY'
+import configparser
+from pathlib import Path
+
+conf_path = Path("/etc/avahi/avahi-daemon.conf")
+cp = configparser.ConfigParser(interpolation=None)
+cp.optionxform = str.lower
+if conf_path.is_file():
+    cp.read_string(conf_path.read_text(encoding="utf-8"))
+for sec in ("server", "wide-area", "publish", "reflector", "rlimits"):
+    if not cp.has_section(sec):
+        cp.add_section(sec)
+cp.set("reflector", "enable-reflector", "no")
+with conf_path.open("w", encoding="utf-8") as handle:
+    cp.write(handle, space_around_delimiters=False)
+PY
+  chgrp "$APP_USER" /etc/avahi/avahi-daemon.conf
+  chmod 664 /etc/avahi/avahi-daemon.conf
+fi
 su -s /bin/sh "$APP_USER" -c "set -a; . '$CONFIG_DIR/config.env'; set +a; '$INSTALL_DIR/venv/bin/avahi-ui-ctl' check-config"
 
 install -Dm 644 "$INSTALL_DIR/deploy/polkit/50-avahi-ui.rules" /etc/polkit-1/rules.d/50-avahi-ui.rules

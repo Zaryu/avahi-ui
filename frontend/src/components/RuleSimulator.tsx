@@ -123,12 +123,27 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
 
       {result && (
         <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3">
+          {!result.repeater_configured && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              No enabled Interface Repeater links{" "}
+              <span className="font-mono font-semibold">{srcInterface}</span> →{" "}
+              <span className="font-mono font-semibold">{dstInterface}</span>. Traffic will not
+              be repeated until you add a matching Interface Repeater above.
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-3">
             <ActionBadge action={result.final_action} />
             <span className="text-sm">
               Matched:{" "}
               <strong className="font-semibold">{result.matched_rule_name}</strong>
               {result.matched_default_policy && " (fallback default policy)"}
+              {result.matched_repeater && (
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {" "}
+                  · via repeater: {result.matched_repeater.name}
+                </span>
+              )}
             </span>
           </div>
 

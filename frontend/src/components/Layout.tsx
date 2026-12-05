@@ -95,6 +95,20 @@ export function Layout() {
               {status?.reflector.filter_mode === "native_avahi" ? "Native" : "Policy Engine"}
             </span>
           </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500 dark:text-slate-400">Repeaters</span>
+            <span
+              className={`font-mono text-[11px] ${
+                (status?.reflector.active_repeaters_count ?? 0) > 0
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-amber-600 dark:text-amber-400"
+              }`}
+            >
+              {(status?.reflector.active_repeaters_count ?? 0) > 0
+                ? `${status?.reflector.active_repeaters_count} active`
+                : "0 active (Disabled)"}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2 px-1">

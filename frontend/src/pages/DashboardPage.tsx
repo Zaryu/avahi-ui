@@ -121,7 +121,10 @@ export function DashboardPage() {
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400">
             Default: {summary?.reflector.default_policy.toUpperCase() || "ALLOW"} ·{" "}
-            {summary?.interfaces_usable ?? 0}/{summary?.interfaces_total ?? 0} NICs
+            {(summary?.reflector.active_repeaters_count ?? 0) > 0
+              ? `${summary?.reflector.active_repeaters_count} repeater(s)`
+              : "Repeaters: 0 (off)"}{" "}
+            · {summary?.interfaces_usable ?? 0}/{summary?.interfaces_total ?? 0} NICs
           </div>
         </div>
 

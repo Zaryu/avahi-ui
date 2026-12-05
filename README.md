@@ -14,6 +14,8 @@ Run this directly in the **Proxmox VE host shell** to create an unprivileged Deb
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
 ```
 
+In **Advanced Install** mode, the script prompts to add multiple network interfaces (`net1`, `net2`, ...) with custom bridges, VLAN tags (`1-4094`), DHCP/static/manual IPs, and IPv6 settings (or pass `var_extra_nets="name=eth1,bridge=vmbr0,tag=20,ip=192.168.20.2/24;name=eth2,bridge=vmbr0,tag=30,ip=dhcp"`).
+
 ### Option B: Install Inside an Existing Debian 13 LXC Container
 
 Run this inside a **Debian 13 (Trixie) LXC container** as `root` (or with `sudo`):
@@ -28,7 +30,8 @@ Optional flags: append `--with-caddy --domain avahi-ui.local` for automatic HTTP
 
 - **Web UI**: Open `http://<lxc-ip>:8080/setup` after installation.
 - **Bootstrap token**: Retrieve the one-time setup token inside the LXC with `cat /etc/avahi-ui/bootstrap.token`.
-- **Multi-VLAN reflection**: Attach additional VLAN network interfaces (`net1`, `net2`, ...) to the container in the Proxmox VE Web UI (**Network -> Add**).
+- **No repeating by default**: Both `avahi-daemon` (`enable-reflector=no`) and the Policy Reflector keep cross-interface mDNS repeating **disabled** out of the box. Open **Filter Rules** or **mDNS & Avahi -> Interface Repeaters** to manually add the interface/VLAN pairs you want to repeat.
+- **Multi-VLAN reflection**: Add additional VLAN interfaces during **Advanced Install** (Option A) or attach `net1`, `net2`, ... in the Proxmox VE Web UI (**Network -> Add**).
 - **Updates**: Run `update` inside the LXC (when created via Option A) or re-run the Option B one-liner.
 
 See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) for manual Proxmox VE container creation, multi-VLAN bridges, firewall rules, Caddy HTTPS setup, and OIDC configuration.

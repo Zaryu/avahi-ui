@@ -81,6 +81,26 @@ EOF
 chown avahi-ui:avahi-ui /etc/avahi-ui/config.env
 chmod 640 /etc/avahi-ui/config.env
 
+# Ensure avahi-daemon never reflects mDNS across interfaces by default
+python3 - <<'PY'
+import configparser
+from pathlib import Path
+
+conf_path = Path("/etc/avahi/avahi-daemon.conf")
+cp = configparser.ConfigParser(interpolation=None)
+cp.optionxform = str.lower
+if conf_path.is_file():
+    cp.read_string(conf_path.read_text(encoding="utf-8"))
+for sec in ("server", "wide-area", "publish", "reflector", "rlimits"):
+    if not cp.has_section(sec):
+        cp.add_section(sec)
+cp.set("reflector", "enable-reflector", "no")
+with conf_path.open("w", encoding="utf-8") as handle:
+    cp.write(handle, space_around_delimiters=False)
+PY
+chgrp avahi-ui /etc/avahi/avahi-daemon.conf
+chmod 664 /etc/avahi/avahi-daemon.conf
+
 $STD su -s /bin/sh avahi-ui -c "set -a; . /etc/avahi-ui/config.env; set +a; /opt/avahi-ui/venv/bin/avahi-ui-ctl check-config"
 
 install -Dm 644 /opt/avahi-ui/deploy/polkit/50-avahi-ui.rules /etc/polkit-1/rules.d/50-avahi-ui.rules

@@ -15,10 +15,10 @@ from app.avahi.network import NetworkInterfaceService
 from app.avahi.systemd_control import SystemdAvahiController
 from app.config import Settings
 from app.db.database import utcnow
-from app.db.models import MdnsMetricsRollup, MdnsService, RuleHistory
+from app.db.models import InterfaceRepeater, MdnsMetricsRollup, MdnsService, RuleHistory
 from app.db.retention import get_db_stats
 from app.mdns_filter.event_bus import EventBus
-from app.mdns_filter.reflector import MdnsPolicyReflector
+from app.mdns_filter.reflector import MdnsPolicyReflector, collect_repeater_interfaces
 
 router = APIRouter(tags=["dashboard"])
 
@@ -54,6 +54,18 @@ async def dashboard_summary(
     interfaces = await net_svc.list_interfaces()
     usable_ifaces = [i for i in interfaces if i.is_usable_for_mdns]
     filter_mode, default_policy = await reflector.get_policy_settings(db)
+    enabled_repeaters = (
+        (
+            await db.execute(
+                select(InterfaceRepeater)
+                .where(InterfaceRepeater.enabled.is_(True))
+                .order_by(InterfaceRepeater.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    repeater_ifaces = collect_repeater_interfaces(list(enabled_repeaters))
 
     active_services = (
         await db.execute(select(func.count(MdnsService.id)).where(MdnsService.status == "active"))
@@ -93,6 +105,8 @@ async def dashboard_summary(
             "default_policy": default_policy,
             "running": reflector.running,
             "status": reflector.socket_status,
+            "active_repeaters_count": len(enabled_repeaters),
+            "repeater_interfaces": repeater_ifaces,
         },
         "interfaces_total": len(interfaces),
         "interfaces_usable": len(usable_ifaces),

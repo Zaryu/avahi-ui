@@ -157,12 +157,204 @@ def test_rule_engine_directional_cidr_regex_log_only_and_default_policy() -> Non
     assert default_res.matched_default_policy is True
 
 
+async def test_no_repeating_by_default_and_repeater_crud(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+
+    # Fresh app starts with enable-reflector=no, 0 repeaters, and reflector not repeating
+    conf = (await ac.get("/api/v1/mdns/config")).json()["sections"]["reflector"]
+    assert conf["enable-reflector"] == "no"
+    status_data = (await ac.get("/api/v1/mdns/status")).json()
+    assert status_data["reflector"]["active_repeaters_count"] == 0
+    assert status_data["reflector"]["running"] is False
+
+    # Even with an ALLOW rule and default_policy=allow, nothing forwards with 0 repeaters
+    await ac.post(
+        "/api/v1/rules",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Allow All AirPlay",
+            "action": "allow",
+            "priority": 10,
+            "source_interfaces": ["*"],
+            "target_interfaces": ["*"],
+            "service_types": ["_airplay._tcp"],
+        },
+    )
+    reflector = app_instance.state.reflector
+    airplay_raw = _build_airplay_response()
+    res_none = await reflector.process_packet(
+        airplay_raw, "eth1", "192.168.20.40", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert res_none["forwarded"] == {}
+
+    # Simulator reports repeater_configured=False when no repeater links eth1 -> eth0
+    sim_missing = await ac.post(
+        "/api/v1/rules/simulate",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "src_interface": "eth1",
+            "dst_interface": "eth0",
+            "src_ip": "192.168.20.40",
+            "service_type": "_airplay._tcp",
+        },
+    )
+    assert sim_missing.status_code == 200
+    assert sim_missing.json()["repeater_configured"] is False
+    assert sim_missing.json()["final_action"] == "blocked"
+
+    # Reject identical source/target interface
+    same_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={"source_interface": "eth1", "target_interface": "eth1", "bidirectional": True},
+    )
+    assert same_resp.status_code == 422
+
+    # Native Avahi mode remains enable-reflector=no when 0 repeaters are configured
+    native_empty = await ac.put(
+        "/api/v1/rules/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={"filter_mode": "native_avahi", "default_policy": "allow", "sync_avahi_config": True},
+    )
+    assert native_empty.status_code == 200
+    assert native_empty.json()["active_repeaters_count"] == 0
+    conf_native_empty = (await ac.get("/api/v1/mdns/config")).json()["sections"]["reflector"]
+    assert conf_native_empty["enable-reflector"] == "no"
+
+    # Switch back to policy_reflector and add a one-way repeater eth1 -> eth0
+    await ac.put(
+        "/api/v1/rules/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "filter_mode": "policy_reflector",
+            "default_policy": "allow",
+            "sync_avahi_config": True,
+        },
+    )
+    rep_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "IoT to LAN one-way",
+            "source_interface": "eth1",
+            "target_interface": "eth0",
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+    assert rep_resp.status_code == 201
+    rep_id = rep_resp.json()["id"]
+
+    # Duplicate exact pair rejected with 409
+    dup_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={"source_interface": "eth1", "target_interface": "eth0", "bidirectional": False},
+    )
+    assert dup_resp.status_code == 409
+
+    # Conflict if reverse pair tries to be bidirectional
+    conflict_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={"source_interface": "eth0", "target_interface": "eth1", "bidirectional": True},
+    )
+    assert conflict_resp.status_code == 409
+
+    # Forward direction eth1 -> eth0 works (and never touches unconfigured eth2)
+    fwd_oneway = await reflector.process_packet(
+        airplay_raw, "eth1", "192.168.20.41", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert list(fwd_oneway["forwarded"].keys()) == ["eth0"]
+
+    # Reverse direction eth0 -> eth1 is NOT forwarded while one-way
+    query_raw = _build_ptr_query("_airplay._tcp.local.")
+    rev_oneway = await reflector.process_packet(
+        query_raw, "eth0", "192.168.10.41", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert rev_oneway["forwarded"] == {}
+
+    # Update to bidirectional and verify reverse direction works + simulator confirms repeater
+    upd_resp = await ac.put(
+        f"/api/v1/repeaters/{rep_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "IoT <-> LAN",
+            "source_interface": "eth1",
+            "target_interface": "eth0",
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+    assert upd_resp.status_code == 200
+
+    sim_ok = await ac.post(
+        "/api/v1/rules/simulate",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "src_interface": "eth0",
+            "dst_interface": "eth1",
+            "src_ip": "192.168.10.42",
+            "service_type": "_airplay._tcp",
+        },
+    )
+    assert sim_ok.status_code == 200
+    assert sim_ok.json()["repeater_configured"] is True
+    assert sim_ok.json()["final_action"] == "allowed"
+
+    rev_bidir = await reflector.process_packet(
+        query_raw, "eth0", "192.168.10.42", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert list(rev_bidir["forwarded"].keys()) == ["eth1"]
+
+    # Disabling repeater stops forwarding immediately
+    disable_resp = await ac.put(
+        f"/api/v1/repeaters/{rep_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "IoT <-> LAN",
+            "source_interface": "eth1",
+            "target_interface": "eth0",
+            "bidirectional": True,
+            "enabled": False,
+        },
+    )
+    assert disable_resp.status_code == 200
+    disabled_fwd = await reflector.process_packet(
+        airplay_raw, "eth1", "192.168.20.43", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert disabled_fwd["forwarded"] == {}
+
+    # Delete and verify list is empty
+    del_resp = await ac.delete(f"/api/v1/repeaters/{rep_id}", headers={"X-CSRF-Token": csrf})
+    assert del_resp.status_code == 200
+    assert (await ac.get("/api/v1/repeaters")).json() == []
+
+
 async def test_policy_reflector_packet_filtering_coalescing_and_loop_prevention(
     app_instance: Any,
     admin_client: tuple[AsyncClient, dict[str, Any]],
 ) -> None:
     ac, auth = admin_client
     csrf = auth["csrf_token"]
+
+    # Configure explicit interface repeaters across eth0, eth1, eth2
+    for src_if, dst_if in (("eth1", "eth0"), ("eth1", "eth2"), ("eth2", "eth0")):
+        rep = await ac.post(
+            "/api/v1/repeaters",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "source_interface": src_if,
+                "target_interface": dst_if,
+                "bidirectional": True,
+                "enabled": True,
+            },
+        )
+        assert rep.status_code == 201
 
     # Create directional allow rule for AirPlay eth1 -> eth0 and block default policy
     r1 = await ac.post(
@@ -288,9 +480,20 @@ async def test_policy_reflector_packet_filtering_coalescing_and_loop_prevention(
     assert "_airplay._tcp.local" in native_resp.json()["native_reflect_filters"]
     assert len(native_resp.json()["native_warnings"]) >= 1
 
-    conf_after = (await ac.get("/api/v1/mdns/config")).json()["sections"]["reflector"]
-    assert conf_after["enable-reflector"] == "yes"
-    assert "_airplay._tcp.local" in conf_after["reflect-filters"]
+    conf_after = (await ac.get("/api/v1/mdns/config")).json()["sections"]
+    assert conf_after["reflector"]["enable-reflector"] == "yes"
+    assert "_airplay._tcp.local" in conf_after["reflector"]["reflect-filters"]
+    assert "eth0" in conf_after["server"]["allow-interfaces"]
+    assert "eth1" in conf_after["server"]["allow-interfaces"]
+
+    # Removing all repeaters in native_avahi mode automatically turns enable-reflector back to no
+    for existing_rep in (await ac.get("/api/v1/repeaters")).json():
+        del_r = await ac.delete(
+            f"/api/v1/repeaters/{existing_rep['id']}", headers={"X-CSRF-Token": csrf}
+        )
+        assert del_r.status_code == 200
+    conf_cleared = (await ac.get("/api/v1/mdns/config")).json()["sections"]["reflector"]
+    assert conf_cleared["enable-reflector"] == "no"
 
 
 def test_compile_native_reflect_filters_warnings() -> None:

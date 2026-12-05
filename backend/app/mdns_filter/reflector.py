@@ -24,6 +24,7 @@ from app.db.database import ensure_utc, utcnow
 from app.db.models import (
     AppSetting,
     FilterRule,
+    InterfaceRepeater,
     MdnsEvent,
     MdnsMetricsRollup,
     RuleHistory,
@@ -156,6 +157,57 @@ async def record_rule_history_coalesced(
     return entry
 
 
+def resolve_repeater_targets(
+    repeaters: list[InterfaceRepeater],
+    src_iface: str,
+    active_interfaces: list[str],
+) -> list[str]:
+    """Return active target interfaces allowed to receive mDNS from src_iface."""
+    allowed: set[str] = set()
+    for rep in repeaters:
+        if not rep.enabled:
+            continue
+        if rep.source_interface == src_iface:
+            allowed.add(rep.target_interface)
+        if rep.bidirectional and rep.target_interface == src_iface:
+            allowed.add(rep.source_interface)
+    allowed.discard(src_iface)
+    return [iface for iface in active_interfaces if iface in allowed]
+
+
+def find_matching_repeater(
+    repeaters: list[InterfaceRepeater],
+    src_iface: str,
+    dst_iface: str,
+) -> InterfaceRepeater | None:
+    """Return the first enabled repeater allowing forwarding from src_iface to dst_iface."""
+    if src_iface == dst_iface:
+        return None
+    for rep in repeaters:
+        if not rep.enabled:
+            continue
+        if rep.source_interface == src_iface and rep.target_interface == dst_iface:
+            return rep
+        if (
+            rep.bidirectional
+            and rep.target_interface == src_iface
+            and rep.source_interface == dst_iface
+        ):
+            return rep
+    return None
+
+
+def collect_repeater_interfaces(repeaters: list[InterfaceRepeater]) -> list[str]:
+    """Return sorted unique interfaces referenced by enabled repeaters."""
+    ifaces: set[str] = set()
+    for rep in repeaters:
+        if not rep.enabled:
+            continue
+        ifaces.add(rep.source_interface)
+        ifaces.add(rep.target_interface)
+    return sorted(ifaces)
+
+
 class _MulticastInterfaceProtocol(asyncio.DatagramProtocol):
     def __init__(self, reflector: MdnsPolicyReflector, iface_name: str) -> None:
         self.reflector = reflector
@@ -187,11 +239,21 @@ class MdnsPolicyReflector:
         self.enable_sockets = enable_sockets
         self.running = False
         self.socket_status = "Stopped"
+        self.active_repeater_count: int = 0
+        self.repeater_interfaces: list[str] = []
         self._transports_v4: dict[str, asyncio.DatagramTransport] = {}
         self._transports_v6: dict[str, asyncio.DatagramTransport] = {}
         self._local_ips: set[str] = set()
         self._recent_forwarded: OrderedDict[tuple[str, str], float] = OrderedDict()
         self._sent_hook: list[tuple[str, bytes]] = []  # populated when sockets disabled (tests)
+
+    async def get_enabled_repeaters(self, db: AsyncSession) -> list[InterfaceRepeater]:
+        stmt = (
+            select(InterfaceRepeater)
+            .where(InterfaceRepeater.enabled.is_(True))
+            .order_by(InterfaceRepeater.id.asc())
+        )
+        return list((await db.execute(stmt)).scalars().all())
 
     async def get_policy_settings(self, db: AsyncSession) -> tuple[str, str]:
         mode_row = (
@@ -216,15 +278,33 @@ class MdnsPolicyReflector:
         await self.stop()
         async with self.session_factory() as db:
             filter_mode, _ = await self.get_policy_settings(db)
+            enabled_repeaters = await self.get_enabled_repeaters(db)
+
+        self.active_repeater_count = len(enabled_repeaters)
+        self.repeater_interfaces = collect_repeater_interfaces(enabled_repeaters)
 
         if filter_mode != "policy_reflector":
             self.running = False
-            self.socket_status = "Native Avahi Reflector mode active (Python reflector standby)"
+            if self.active_repeater_count == 0:
+                self.socket_status = (
+                    "Native Avahi mode — repeating disabled (no interface repeaters configured)"
+                )
+            else:
+                self.socket_status = (
+                    f"Native Avahi Reflector mode active ({self.active_repeater_count} repeater(s))"
+                )
             return
 
         if not self.enable_sockets:
-            self.running = True
-            self.socket_status = "Policy Reflector engine active (socket binding disabled)"
+            self.running = self.active_repeater_count > 0
+            self.socket_status = (
+                "Repeating disabled — no interface repeaters configured"
+                if self.active_repeater_count == 0
+                else (
+                    f"Policy Reflector active ({self.active_repeater_count} repeater(s), "
+                    "socket binding disabled)"
+                )
+            )
             return
 
         loop = asyncio.get_running_loop()
@@ -262,12 +342,19 @@ class MdnsPolicyReflector:
                 except OSError as exc:
                     logger.debug("Failed to bind IPv6 mDNS socket on %s: %s", iface.name, exc)
 
-        self.running = bound_count > 0
-        self.socket_status = (
-            f"Policy Reflector active on {bound_count} socket(s)"
-            if bound_count > 0
-            else "No mDNS multicast sockets bound"
-        )
+        self.running = bound_count > 0 and self.active_repeater_count > 0
+        if bound_count == 0:
+            self.socket_status = "No mDNS multicast sockets bound"
+        elif self.active_repeater_count == 0:
+            self.socket_status = (
+                f"Listening passively on {bound_count} socket(s) — "
+                "repeating disabled (no interface repeaters configured)"
+            )
+        else:
+            self.socket_status = (
+                f"Policy Reflector active: {self.active_repeater_count} repeater(s) "
+                f"on {bound_count} socket(s)"
+            )
 
     async def stop(self) -> None:
         for transport in list(self._transports_v4.values()):
@@ -438,7 +525,6 @@ class MdnsPolicyReflector:
         if active_interfaces is None:
             interfaces = await self.network_service.list_interfaces()
             active_interfaces = [i.name for i in interfaces if i.is_usable_for_mdns]
-        target_interfaces = [iface for iface in active_interfaces if iface != src_iface]
 
         now = utcnow()
         forwarded: dict[str, bytes] = {}
@@ -456,6 +542,13 @@ class MdnsPolicyReflector:
                     "decisions": [],
                 }
 
+            enabled_repeaters = await self.get_enabled_repeaters(db)
+            target_interfaces = resolve_repeater_targets(
+                enabled_repeaters, src_iface, active_interfaces
+            )
+            if not target_interfaces:
+                return {"ignored_loop": False, "forwarded": {}, "decisions": []}
+
             retention = await get_retention_settings(db)
             dedup_window = retention["rule_dedup_window_seconds"]
             rules_stmt = select(FilterRule).order_by(
@@ -463,9 +556,6 @@ class MdnsPolicyReflector:
             )
             orm_rules = (await db.execute(rules_stmt)).scalars().all()
             rule_specs = [RuleSpec.from_orm(r) for r in orm_rules]
-
-            if not target_interfaces:
-                return {"ignored_loop": False, "forwarded": {}, "decisions": []}
 
             items = parsed.evaluable_items
             rule_hits: dict[int, int] = {}

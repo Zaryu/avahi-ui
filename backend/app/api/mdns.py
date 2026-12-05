@@ -33,8 +33,8 @@ from app.avahi.services_manager import (
     StaticAvahiError,
 )
 from app.avahi.systemd_control import ALLOWED_ACTIONS, SystemdAvahiController, SystemdControlError
-from app.db.models import MdnsEvent, MdnsService
-from app.mdns_filter.reflector import MdnsPolicyReflector
+from app.db.models import InterfaceRepeater, MdnsEvent, MdnsService
+from app.mdns_filter.reflector import MdnsPolicyReflector, collect_repeater_interfaces
 
 router = APIRouter(tags=["mdns"])
 
@@ -51,6 +51,18 @@ async def get_mdns_status(
 
     svc = await systemd.get_status()
     filter_mode, default_policy = await reflector.get_policy_settings(db)
+    enabled_repeaters = (
+        (
+            await db.execute(
+                select(InterfaceRepeater)
+                .where(InterfaceRepeater.enabled.is_(True))
+                .order_by(InterfaceRepeater.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    repeater_ifaces = collect_repeater_interfaces(list(enabled_repeaters))
     return {
         "daemon": {
             "active": svc.active,
@@ -70,6 +82,8 @@ async def get_mdns_status(
             "default_policy": default_policy,
             "running": reflector.running,
             "status": reflector.socket_status,
+            "active_repeaters_count": len(enabled_repeaters),
+            "repeater_interfaces": repeater_ifaces,
         },
     }
 

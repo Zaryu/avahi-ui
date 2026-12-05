@@ -16,9 +16,10 @@ import {
 import { api } from "../api/client";
 import type { StaticHost } from "../api/types";
 import { formatBytes, formatDateTime } from "../components/Badges";
+import { RepeaterManager } from "../components/RepeaterManager";
 import { useAuth } from "../hooks/useAuth";
 
-type MdnsTab = "live" | "history" | "static-services" | "static-hosts" | "daemon";
+type MdnsTab = "live" | "history" | "repeaters" | "static-services" | "static-hosts" | "daemon";
 
 export function MdnsPage() {
   const { isAdmin } = useAuth();
@@ -234,6 +235,7 @@ export function MdnsPage() {
   const tabs: Array<{ id: MdnsTab; label: string }> = [
     { id: "live", label: "Live Services" },
     { id: "history", label: "mDNS History" },
+    { id: "repeaters", label: "Interface Repeaters" },
     { id: "static-services", label: "Static Services" },
     { id: "static-hosts", label: "Static Hosts" },
     { id: "daemon", label: "Daemon & Config" },
@@ -485,6 +487,9 @@ export function MdnsPage() {
           </div>
         </div>
       )}
+
+      {/* TAB 2B: INTERFACE REPEATERS */}
+      {tab === "repeaters" && <RepeaterManager interfaces={interfacesQ.data || []} />}
 
       {/* TAB 3: STATIC SERVICES */}
       {tab === "static-services" && (
@@ -1008,7 +1013,7 @@ export function MdnsPage() {
                   onChange={(e) => setConfField("reflector", "enable-reflector", e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
-                  <option value="no">no (Policy Reflector handles reflection)</option>
+                  <option value="no">no (default — no Avahi reflection unless configured)</option>
                   <option value="yes">yes (Native Avahi Reflector)</option>
                 </select>
               </div>
