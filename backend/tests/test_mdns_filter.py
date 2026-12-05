@@ -1066,3 +1066,214 @@ async def test_unfiltered_response_forwarded_verbatim_and_additional_only_suppor
         active_interfaces=["og", "eg"],
     )
     assert res_ar_only["forwarded"]["eg"] == raw_ar_only
+
+
+def test_rule_engine_last_match_opnsense_semantics() -> None:
+    rules = [
+        RuleSpec(
+            id=1,
+            name="Allow AirPlay Broad (Last Match)",
+            enabled=True,
+            priority=10,
+            action="allow",
+            service_types=["_airplay._tcp"],
+            last_match=True,
+        ),
+        RuleSpec(
+            id=2,
+            name="Log Apple Devices",
+            enabled=True,
+            priority=20,
+            action="log_only",
+            service_types=["_airplay._tcp"],
+        ),
+        RuleSpec(
+            id=3,
+            name="Block Nobara AirPlay (First Match)",
+            enabled=True,
+            priority=30,
+            action="block",
+            hostname_pattern="nobara*",
+            service_types=["_airplay._tcp"],
+            last_match=False,
+        ),
+        RuleSpec(
+            id=4,
+            name="Override Allow Test Host (Last Match)",
+            enabled=True,
+            priority=40,
+            action="allow",
+            hostname_pattern="appletv*",
+            service_types=["_airplay._tcp"],
+            last_match=True,
+        ),
+        RuleSpec(
+            id=5,
+            name="Block Everything Else",
+            enabled=True,
+            priority=50,
+            action="block",
+            hostname_pattern="never-matches*",
+            last_match=False,
+        ),
+    ]
+
+    # nobara.local matches Rule 1 (last_match -> defer allow), Rule 2 (log), then Rule 3 (block)
+    nobara_res = RuleEngine.evaluate(
+        rules,
+        default_policy="block",
+        ctx=EvaluationContext(
+            src_interface="eg",
+            dst_interface="og",
+            src_ip="10.0.2.50",
+            service_type="_airplay._tcp",
+            hostname="nobara-pc.local",
+        ),
+    )
+    assert nobara_res.final_action == "blocked"
+    assert nobara_res.matched_rule is not None
+    assert nobara_res.matched_rule.name == "Block Nobara AirPlay (First Match)"
+    assert nobara_res.matched_default_policy is False
+    assert [r.name for r in nobara_res.logged_rules] == ["Log Apple Devices"]
+
+    # appletv.local matches Rule 1 (last_match) then Rule 4 (later last_match) -> Rule 4 wins
+    tv_res = RuleEngine.evaluate(
+        rules,
+        default_policy="block",
+        ctx=EvaluationContext(
+            src_interface="eg",
+            dst_interface="og",
+            src_ip="10.0.2.51",
+            service_type="_airplay._tcp",
+            hostname="appletv-livingroom.local",
+        ),
+    )
+    assert tv_res.final_action == "allowed"
+    assert tv_res.matched_rule is not None
+    assert tv_res.matched_rule.name == "Override Allow Test Host (Last Match)"
+
+    # generic.local matches ONLY Rule 1 (last_match) -> Rule 1 wins over default_policy=block
+    gen_res = RuleEngine.evaluate(
+        rules,
+        default_policy="block",
+        ctx=EvaluationContext(
+            src_interface="eg",
+            dst_interface="og",
+            src_ip="10.0.2.52",
+            service_type="_airplay._tcp",
+            hostname="homepod.local",
+        ),
+    )
+    assert gen_res.final_action == "allowed"
+    assert gen_res.matched_rule is not None
+    assert gen_res.matched_rule.name == "Allow AirPlay Broad (Last Match)"
+    assert gen_res.matched_default_policy is False
+
+
+async def test_rule_auto_order_reorder_and_last_match_api_e2e(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from dnslib import RR
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["eg"],
+            "target_interfaces": ["og"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+    await ac.put(
+        "/api/v1/rules/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={"filter_mode": "policy_reflector", "default_policy": "block"},
+    )
+
+    # Create without explicit priority -> automatically appends in creation order
+    r1 = await ac.post(
+        "/api/v1/rules",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Block Nobara AirPlay",
+            "action": "block",
+            "source_interfaces": ["eg"],
+            "target_interfaces": ["og"],
+            "service_types": ["_airplay._tcp"],
+            "hostname_pattern": "nobara*",
+            "last_match": False,
+        },
+    )
+    assert r1.status_code == 201
+    r2 = await ac.post(
+        "/api/v1/rules",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Allow AirPlay General",
+            "action": "allow",
+            "source_interfaces": ["eg"],
+            "target_interfaces": ["og"],
+            "service_types": ["_airplay._tcp"],
+            "last_match": True,
+        },
+    )
+    assert r2.status_code == 201
+    assert r2.json()["priority"] > r1.json()["priority"]
+    assert r2.json()["last_match"] is True
+
+    # Editing without priority keeps existing order position
+    r2_edit = await ac.put(
+        f"/api/v1/rules/{r2.json()['id']}",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Allow AirPlay General Updated",
+            "description": "Broad rule using last_match",
+            "action": "allow",
+            "source_interfaces": ["eg"],
+            "target_interfaces": ["og"],
+            "service_types": ["_airplay._tcp"],
+            "last_match": True,
+        },
+    )
+    assert r2_edit.status_code == 200
+    assert r2_edit.json()["priority"] == r2.json()["priority"]
+
+    # Drag-and-drop reorder puts broad Last-match Allow FIRST and specific Block SECOND
+    reorder = await ac.post(
+        "/api/v1/rules/reorder",
+        headers={"X-CSRF-Token": csrf},
+        json={"rule_ids": [r2.json()["id"], r1.json()["id"]]},
+    )
+    assert reorder.status_code == 200
+    assert [r["id"] for r in reorder.json()] == [r2.json()["id"], r1.json()["id"]]
+
+    # Evaluate real packets: Apple TV allowed by Rule 1 (last_match), Nobara blocked by Rule 2!
+    def _airplay_for(inst: str, host: str, ip: str) -> bytes:
+        p = DNSRecord(header=DNSHeader(id=0, qr=1, aa=1))
+        fq_inst = f"{inst}._airplay._tcp.local."
+        p.add_answer(RR("_airplay._tcp.local.", QTYPE.PTR, ttl=120, rdata=PTR(fq_inst)))
+        p.add_ar(RR(fq_inst, QTYPE.SRV, ttl=120, rdata=SRV(0, 0, 7000, host)))
+        p.add_ar(RR(host, QTYPE.A, ttl=120, rdata=A(ip)))
+        return p.pack()
+
+    reflector = app_instance.state.reflector
+    res_tv = await reflector.process_packet(
+        _airplay_for("AppleTV", "appletv.local.", "10.0.2.80"),
+        "eg",
+        "10.0.2.80",
+        active_interfaces=["eg", "og"],
+    )
+    assert "og" in res_tv["forwarded"]
+
+    res_nobara = await reflector.process_packet(
+        _airplay_for("NobaraPipewire", "nobara-pc.local.", "10.0.2.81"),
+        "eg",
+        "10.0.2.81",
+        active_interfaces=["eg", "og"],
+    )
+    assert res_nobara["forwarded"] == {}

@@ -170,6 +170,7 @@ class FilterRule(Base):
     record_types_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     ip_version: Mapped[str] = mapped_column(String(8), nullable=False, default="any")
     log_matches: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_match: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_hit_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -444,4 +444,37 @@ describe("Avahi-UI Frontend Components", () => {
       allow_loopback: true,
     });
   });
+
+  it("renders RuleModal with Last match checkbox instead of manual priority and submits", async () => {
+    const onClose = vi.fn();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <RuleModal
+        open={true}
+        interfaces={[]}
+        discoveredServices={["_airplay._tcp"]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.queryByText(/^Priority$/i)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Allow AirPrint IoT to LAN"), {
+      target: { value: "Broad AirPlay Rule" },
+    });
+    const lastMatchCheckbox = screen.getByRole("checkbox", { name: /Last match/i });
+    expect(lastMatchCheckbox).not.toBeChecked();
+    fireEvent.click(lastMatchCheckbox);
+    expect(lastMatchCheckbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Rule" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const [payload] = onSave.mock.calls[0];
+    expect(payload.name).toBe("Broad AirPlay Rule");
+    expect(payload.last_match).toBe(true);
+    expect(payload.priority).toBeUndefined();
+  });
 });

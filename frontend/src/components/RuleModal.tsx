@@ -36,7 +36,6 @@ export function RuleModal({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(true);
-  const [priority, setPriority] = useState(100);
   const [action, setAction] = useState<RuleAction>("allow");
   const [sourceInterfaces, setSourceInterfaces] = useState<string[]>(["*"]);
   const [targetInterfaces, setTargetInterfaces] = useState<string[]>(["*"]);
@@ -47,6 +46,7 @@ export function RuleModal({
   const [recordTypes, setRecordTypes] = useState<string[]>(["ALL"]);
   const [ipVersion, setIpVersion] = useState<"any" | "ipv4" | "ipv6">("any");
   const [logMatches, setLogMatches] = useState(true);
+  const [lastMatch, setLastMatch] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,7 +56,6 @@ export function RuleModal({
     setName(initial?.name || "");
     setDescription(initial?.description || "");
     setEnabled(initial?.enabled ?? true);
-    setPriority(initial?.priority ?? 100);
     setAction(initial?.action || "allow");
     setSourceInterfaces(
       initial?.source_interfaces?.length ? initial.source_interfaces : ["*"]
@@ -73,6 +72,7 @@ export function RuleModal({
     );
     setIpVersion(initial?.ip_version || "any");
     setLogMatches(initial?.log_matches ?? true);
+    setLastMatch(initial?.last_match ?? false);
   }, [open, initial]);
 
   useEffect(() => {
@@ -143,31 +143,32 @@ export function RuleModal({
     setSaving(true);
     setError(null);
     try {
-      await onSave(
-        {
-          name: name.trim(),
-          description: description.trim(),
-          enabled,
-          priority: Number(priority) || 100,
-          action,
-          source_interfaces: sourceInterfaces,
-          target_interfaces: targetInterfaces,
-          source_cidrs: sourceCidrsText
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-          service_types: serviceTypesText
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-          instance_pattern: instancePattern.trim() || null,
-          hostname_pattern: hostnamePattern.trim() || null,
-          record_types: recordTypes,
-          ip_version: ipVersion,
-          log_matches: logMatches,
-        },
-        initial?.id
-      );
+      const payload: RulePayload = {
+        name: name.trim(),
+        description: description.trim(),
+        enabled,
+        action,
+        source_interfaces: sourceInterfaces,
+        target_interfaces: targetInterfaces,
+        source_cidrs: sourceCidrsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        service_types: serviceTypesText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        instance_pattern: instancePattern.trim() || null,
+        hostname_pattern: hostnamePattern.trim() || null,
+        record_types: recordTypes,
+        ip_version: ipVersion,
+        log_matches: logMatches,
+        last_match: action === "log_only" ? false : lastMatch,
+      };
+      if (initial?.priority !== undefined) {
+        payload.priority = initial.priority;
+      }
+      await onSave(payload, initial?.id);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save rule");
@@ -234,27 +235,14 @@ export function RuleModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium mb-1">Description</label>
-                <input
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Optional note explaining why this rule exists"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Priority</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={priority}
-                  onChange={(e) => setPriority(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Description</label>
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional note explaining why this rule exists (order is set by dragging rows)"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -404,24 +392,47 @@ export function RuleModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-6 pt-1">
-              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-6">
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                    className="rounded border-slate-400"
+                  />
+                  Rule enabled
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={logMatches}
+                    onChange={(e) => setLogMatches(e.target.checked)}
+                    className="rounded border-slate-400"
+                  />
+                  Log matches to Rule History
+                </label>
+              </div>
+
+              <label
+                className={`flex items-start gap-2 text-sm ${
+                  action === "log_only" ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
-                  checked={enabled}
-                  onChange={(e) => setEnabled(e.target.checked)}
-                  className="rounded border-slate-400"
+                  disabled={action === "log_only"}
+                  checked={action === "log_only" ? false : lastMatch}
+                  onChange={(e) => setLastMatch(e.target.checked)}
+                  className="mt-1 shrink-0 rounded border-slate-400"
                 />
-                Rule enabled
-              </label>
-              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={logMatches}
-                  onChange={(e) => setLogMatches(e.target.checked)}
-                  className="rounded border-slate-400"
-                />
-                Log matches to Rule History
+                <span>
+                  <span className="font-medium">Last match (OPNsense style)</span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                    Continue evaluating rules below when matched. A later matching rule overrides
+                    this one; unchecked rules stop evaluation immediately on first match.
+                  </span>
+                </span>
               </label>
             </div>
           </div>

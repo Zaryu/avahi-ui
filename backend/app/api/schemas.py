@@ -81,7 +81,7 @@ class RuleBase(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     description: str = Field(default="", max_length=1000)
     enabled: bool = True
-    priority: int = Field(default=100, ge=1, le=100000)
+    priority: int | None = Field(default=None, ge=1, le=100000)
     action: Literal["allow", "block", "log_only"] = "allow"
     source_interfaces: list[str] = Field(default_factory=list)
     target_interfaces: list[str] = Field(default_factory=list)
@@ -92,6 +92,7 @@ class RuleBase(BaseModel):
     record_types: list[str] = Field(default_factory=list)
     ip_version: Literal["any", "ipv4", "ipv6"] = "any"
     log_matches: bool = True
+    last_match: bool = False
 
 
 class RuleCreateRequest(RuleBase):
@@ -118,6 +119,7 @@ class RuleOut(BaseModel):
     record_types: list[str]
     ip_version: str
     log_matches: bool
+    last_match: bool = False
     hit_count: int
     last_hit_at: datetime | None
     created_at: datetime

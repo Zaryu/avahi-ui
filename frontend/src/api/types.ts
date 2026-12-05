@@ -251,6 +251,7 @@ export interface FilterRule {
   record_types: string[];
   ip_version: "any" | "ipv4" | "ipv6";
   log_matches: boolean;
+  last_match: boolean;
   hit_count: number;
   last_hit_at: string | null;
   created_at: string;
@@ -261,7 +262,7 @@ export interface RulePayload {
   name: string;
   description: string;
   enabled: boolean;
-  priority: number;
+  priority?: number;
   action: RuleAction;
   source_interfaces: string[];
   target_interfaces: string[];
@@ -272,6 +273,7 @@ export interface RulePayload {
   record_types: string[];
   ip_version: "any" | "ipv4" | "ipv6";
   log_matches: boolean;
+  last_match: boolean;
 }
 
 export interface RulePreset extends Omit<RulePayload, "priority" | "enabled"> {

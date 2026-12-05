@@ -25,6 +25,7 @@ RULE_PRESETS: list[dict[str, Any]] = [
         "record_types": ["ALL"],
         "ip_version": "any",
         "log_matches": True,
+        "last_match": False,
     },
     {
         "id": "allow-airplay-iot-to-lan",
@@ -40,6 +41,7 @@ RULE_PRESETS: list[dict[str, Any]] = [
         "record_types": ["ALL"],
         "ip_version": "any",
         "log_matches": True,
+        "last_match": False,
     },
     {
         "id": "block-chromecast-guest",
@@ -55,6 +57,7 @@ RULE_PRESETS: list[dict[str, Any]] = [
         "record_types": ["ALL"],
         "ip_version": "any",
         "log_matches": True,
+        "last_match": False,
     },
     {
         "id": "block-guest-all-mdns",
@@ -70,6 +73,7 @@ RULE_PRESETS: list[dict[str, Any]] = [
         "record_types": ["ALL"],
         "ip_version": "any",
         "log_matches": True,
+        "last_match": False,
     },
 ]
 
@@ -90,6 +94,7 @@ class RuleSpec:
     record_types: list[str] = field(default_factory=list)
     ip_version: str = "any"  # "any" | "ipv4" | "ipv6"
     log_matches: bool = True
+    last_match: bool = False
 
     @classmethod
     def from_orm(cls, rule: Any) -> RuleSpec:
@@ -108,6 +113,7 @@ class RuleSpec:
             record_types=list(rule.record_types_json or []),
             ip_version=rule.ip_version or "any",
             log_matches=bool(rule.log_matches),
+            last_match=bool(getattr(rule, "last_match", False)),
         )
 
 
@@ -258,7 +264,7 @@ def _check_rule_match(rule: RuleSpec, ctx: EvaluationContext) -> tuple[bool, str
 
 
 class RuleEngine:
-    """Evaluates mDNS events against priority-ordered filter rules."""
+    """Evaluates mDNS events top-to-bottom with normal (first match) and last_match rules."""
 
     @staticmethod
     def evaluate(
@@ -270,6 +276,7 @@ class RuleEngine:
         ordered = sorted(rules, key=lambda r: (r.priority, r.id or 0))
         logged_rules: list[RuleSpec] = []
         trace: list[RuleTraceStep] = []
+        deferred_match: RuleSpec | None = None
 
         for rule in ordered:
             if not rule.enabled:
@@ -286,27 +293,71 @@ class RuleEngine:
                 continue
 
             matched, reason = _check_rule_match(rule, ctx)
+            if not matched:
+                trace.append(
+                    RuleTraceStep(
+                        rule_id=rule.id,
+                        rule_name=rule.name,
+                        priority=rule.priority,
+                        action=rule.action,
+                        matched=False,
+                        reason=reason,
+                    )
+                )
+                continue
+
+            if rule.action == "log_only":
+                trace.append(
+                    RuleTraceStep(
+                        rule_id=rule.id,
+                        rule_name=rule.name,
+                        priority=rule.priority,
+                        action=rule.action,
+                        matched=True,
+                        reason="all criteria matched (log only, continue)",
+                    )
+                )
+                logged_rules.append(rule)
+                continue
+
+            if rule.last_match:
+                trace.append(
+                    RuleTraceStep(
+                        rule_id=rule.id,
+                        rule_name=rule.name,
+                        priority=rule.priority,
+                        action=rule.action,
+                        matched=True,
+                        reason="all criteria matched (last match, continue evaluating)",
+                    )
+                )
+                deferred_match = rule
+                continue
+
             trace.append(
                 RuleTraceStep(
                     rule_id=rule.id,
                     rule_name=rule.name,
                     priority=rule.priority,
                     action=rule.action,
-                    matched=matched,
-                    reason=reason,
+                    matched=True,
+                    reason="all criteria matched (first match, applied immediately)",
                 )
             )
-            if not matched:
-                continue
-
-            if rule.action == "log_only":
-                logged_rules.append(rule)
-                continue
-
             final_action = "allowed" if rule.action == "allow" else "blocked"
             return EvaluationResult(
                 final_action=final_action,
                 matched_rule=rule,
+                matched_default_policy=False,
+                logged_rules=logged_rules,
+                trace=trace,
+            )
+
+        if deferred_match is not None:
+            final_action = "allowed" if deferred_match.action == "allow" else "blocked"
+            return EvaluationResult(
+                final_action=final_action,
+                matched_rule=deferred_match,
                 matched_default_policy=False,
                 logged_rules=logged_rules,
                 trace=trace,
@@ -331,6 +382,11 @@ def compile_native_avahi_reflect_filters(rules: list[RuleSpec]) -> dict[str, Any
     for rule in ordered:
         if not rule.enabled:
             continue
+        if rule.last_match:
+            warnings.append(
+                f"Rule '{rule.name}' uses Last match evaluation "
+                "(requires Policy Reflector mode)."
+            )
         if rule.action == "block":
             warnings.append(
                 f"Rule '{rule.name}' is a BLOCK rule (unsupported in native Avahi reflector mode)."

@@ -424,6 +424,7 @@ async def export_redacted_backup(
                 "record_types": r.record_types_json,
                 "ip_version": r.ip_version,
                 "log_matches": r.log_matches,
+                "last_match": r.last_match,
             }
             for r in rules
         ],

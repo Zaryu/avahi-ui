@@ -3,7 +3,9 @@ import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
+  KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   closestCenter,
   useSensor,
   useSensors,
@@ -12,12 +14,15 @@ import {
 import {
   SortableContext,
   arrayMove,
+  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   GripVertical,
   Pencil,
   Plus,
@@ -32,20 +37,52 @@ import { RuleModal } from "../components/RuleModal";
 import { RuleSimulator } from "../components/RuleSimulator";
 import { useAuth } from "../hooks/useAuth";
 
+function ruleToPayload(
+  rule: FilterRule,
+  overrides: Partial<RulePayload> = {}
+): RulePayload {
+  return {
+    name: rule.name,
+    description: rule.description,
+    enabled: rule.enabled,
+    priority: rule.priority,
+    action: rule.action,
+    source_interfaces: rule.source_interfaces,
+    target_interfaces: rule.target_interfaces,
+    source_cidrs: rule.source_cidrs,
+    service_types: rule.service_types,
+    instance_pattern: rule.instance_pattern,
+    hostname_pattern: rule.hostname_pattern,
+    record_types: rule.record_types,
+    ip_version: rule.ip_version,
+    log_matches: rule.log_matches,
+    last_match: rule.last_match,
+    ...overrides,
+  };
+}
+
 function SortableRuleRow({
   rule,
+  index,
+  total,
   isAdmin,
+  onMove,
   onToggle,
+  onToggleLastMatch,
   onEdit,
   onDelete,
 }: {
   rule: FilterRule;
+  index: number;
+  total: number;
   isAdmin: boolean;
+  onMove: (delta: -1 | 1) => void;
   onToggle: (rule: FilterRule) => void;
+  onToggleLastMatch: (rule: FilterRule) => void;
   onEdit: (rule: FilterRule) => void;
   onDelete: (id: number) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: rule.id,
     disabled: !isAdmin,
   });
@@ -59,22 +96,51 @@ function SortableRuleRow({
     <tr
       ref={setNodeRef}
       style={style}
-      className={rule.enabled ? "" : "opacity-50"}
+      className={`${rule.enabled ? "" : "opacity-50"} ${
+        isDragging ? "bg-sky-500/10 shadow-md" : ""
+      }`}
     >
-      <td className="px-3 py-3 w-10">
+      <td className="px-2 py-3 whitespace-nowrap">
         {isAdmin && (
-          <button
-            type="button"
-            {...attributes}
-            {...listeners}
-            title="Drag to reorder priority"
-            className="cursor-grab active:cursor-grabbing touch-none text-slate-400 hover:text-slate-200 p-1.5"
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
+          <div className="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              {...attributes}
+              {...listeners}
+              title="Drag to reorder rule evaluation"
+              aria-label={`Drag rule ${rule.name}`}
+              className="cursor-grab active:cursor-grabbing touch-none text-slate-400 hover:text-slate-200 p-1.5"
+            >
+              <GripVertical className="h-4 w-4" />
+            </button>
+            <div className="flex flex-col">
+              <button
+                type="button"
+                disabled={index === 0}
+                onClick={() => onMove(-1)}
+                title="Move rule up"
+                aria-label={`Move ${rule.name} up`}
+                className="text-slate-400 hover:text-sky-400 disabled:opacity-25 p-0.5 leading-none"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={index >= total - 1}
+                onClick={() => onMove(1)}
+                title="Move rule down"
+                aria-label={`Move ${rule.name} down`}
+                className="text-slate-400 hover:text-sky-400 disabled:opacity-25 p-0.5 leading-none"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         )}
       </td>
-      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">{rule.priority}</td>
+      <td className="px-3 py-3 font-mono text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+        {index + 1}
+      </td>
       <td className="px-3 py-3">
         <div className="font-medium text-sm">{rule.name}</div>
         {rule.description && (
@@ -83,6 +149,33 @@ function SortableRuleRow({
       </td>
       <td className="px-3 py-3 whitespace-nowrap">
         <ActionBadge action={rule.action} />
+      </td>
+      <td className="px-3 py-3 whitespace-nowrap">
+        {rule.action === "log_only" ? (
+          <span className="text-xs text-slate-400">Continue</span>
+        ) : (
+          <label
+            title="When checked, continue evaluating lower rules and apply this match only if no later rule matches (OPNsense style)."
+            className="inline-flex items-center gap-1.5 text-xs cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              disabled={!isAdmin}
+              checked={rule.last_match}
+              onChange={() => onToggleLastMatch(rule)}
+              className="rounded border-slate-400"
+            />
+            <span
+              className={
+                rule.last_match
+                  ? "text-amber-600 dark:text-amber-300 font-medium"
+                  : "text-slate-500 dark:text-slate-400"
+              }
+            >
+              {rule.last_match ? "Last match" : "First match"}
+            </span>
+          </label>
+        )}
       </td>
       <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
         <span>{rule.source_interfaces.length ? rule.source_interfaces.join(",") : "*"}</span>
@@ -148,7 +241,11 @@ export function RulesPage() {
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
   const location = useLocation();
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalInitial, setModalInitial] = useState<
@@ -196,23 +293,27 @@ export function RulesPage() {
   };
 
   const handleToggleRule = async (rule: FilterRule) => {
-    await api.updateRule(rule.id, {
-      name: rule.name,
-      description: rule.description,
-      enabled: !rule.enabled,
-      priority: rule.priority,
-      action: rule.action,
-      source_interfaces: rule.source_interfaces,
-      target_interfaces: rule.target_interfaces,
-      source_cidrs: rule.source_cidrs,
-      service_types: rule.service_types,
-      instance_pattern: rule.instance_pattern,
-      hostname_pattern: rule.hostname_pattern,
-      record_types: rule.record_types,
-      ip_version: rule.ip_version,
-      log_matches: rule.log_matches,
-    });
+    await api.updateRule(rule.id, ruleToPayload(rule, { enabled: !rule.enabled }));
     invalidateAll();
+  };
+
+  const handleToggleLastMatch = async (rule: FilterRule) => {
+    await api.updateRule(rule.id, ruleToPayload(rule, { last_match: !rule.last_match }));
+    invalidateAll();
+  };
+
+  const commitReorder = async (reordered: FilterRule[]) => {
+    const previous = rulesQ.data;
+    qc.setQueryData<FilterRule[]>(["rules"], reordered);
+    try {
+      const saved = await api.reorderRules(reordered.map((r) => r.id));
+      qc.setQueryData<FilterRule[]>(["rules"], saved);
+      void qc.invalidateQueries({ queryKey: ["filter-settings"] });
+      void qc.invalidateQueries({ queryKey: ["mdns-status"] });
+    } catch (err) {
+      qc.setQueryData(["rules"], previous);
+      setError(err instanceof Error ? err.message : "Failed to reorder rules");
+    }
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -221,9 +322,14 @@ export function RulesPage() {
     const oldIdx = rulesQ.data.findIndex((r) => r.id === active.id);
     const newIdx = rulesQ.data.findIndex((r) => r.id === over.id);
     if (oldIdx < 0 || newIdx < 0) return;
-    const reordered = arrayMove(rulesQ.data, oldIdx, newIdx);
-    await api.reorderRules(reordered.map((r) => r.id));
-    invalidateAll();
+    await commitReorder(arrayMove(rulesQ.data, oldIdx, newIdx));
+  };
+
+  const moveRule = async (index: number, delta: -1 | 1) => {
+    if (!rulesQ.data) return;
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= rulesQ.data.length) return;
+    await commitReorder(arrayMove(rulesQ.data, index, targetIdx));
   };
 
   const rules = rulesQ.data || [];
@@ -255,7 +361,7 @@ export function RulesPage() {
                   setModalInitial({
                     ...presetFields,
                     enabled: true,
-                    priority: (rules[rules.length - 1]?.priority || 0) + 10,
+                    last_match: presetFields.last_match ?? false,
                   });
                   setModalOpen(true);
                   e.target.value = "";
@@ -275,9 +381,7 @@ export function RulesPage() {
             <button
               type="button"
               onClick={() => {
-                setModalInitial({
-                  priority: (rules[rules.length - 1]?.priority || 0) + 10,
-                });
+                setModalInitial(undefined);
                 setModalOpen(true);
               }}
               className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-sm font-medium"
@@ -346,7 +450,9 @@ export function RulesPage() {
         <div className="text-xs text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
           <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-sky-500" />
           <span>
-            Traffic only crosses interfaces linked by an active Repeater; matching rules evaluate top-to-bottom.
+            Traffic only crosses interfaces linked by an active Repeater. Drag rows to set
+            top-to-bottom evaluation order — rules apply on first match unless marked Last match
+            (OPNsense style).
           </span>
         </div>
       </div>
@@ -375,13 +481,14 @@ export function RulesPage() {
           collisionDetection={closestCenter}
           onDragEnd={(e) => void handleDragEnd(e)}
         >
-          <table className="w-full min-w-[760px] text-sm text-left">
+          <table className="w-full min-w-[840px] text-sm text-left">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <tr>
-                <th className="px-3 py-3 w-10" />
-                <th className="px-3 py-3">Priority</th>
+                <th className="px-2 py-3 w-14" />
+                <th className="px-3 py-3">#</th>
                 <th className="px-3 py-3">Rule</th>
                 <th className="px-3 py-3">Action</th>
+                <th className="px-3 py-3">Match</th>
                 <th className="px-3 py-3">Interfaces</th>
                 <th className="px-3 py-3">Match Criteria</th>
                 <th className="px-3 py-3">Hits</th>
@@ -393,12 +500,16 @@ export function RulesPage() {
               strategy={verticalListSortingStrategy}
             >
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {rules.map((rule) => (
+                {rules.map((rule, idx) => (
                   <SortableRuleRow
                     key={rule.id}
                     rule={rule}
+                    index={idx}
+                    total={rules.length}
                     isAdmin={isAdmin}
+                    onMove={(delta) => void moveRule(idx, delta)}
                     onToggle={(r) => void handleToggleRule(r)}
+                    onToggleLastMatch={(r) => void handleToggleLastMatch(r)}
                     onEdit={(r) => {
                       setModalInitial(r);
                       setModalOpen(true);
@@ -411,7 +522,7 @@ export function RulesPage() {
                 ))}
                 {/* Final immutable Default Policy row */}
                 <tr className="bg-slate-50 dark:bg-slate-950/60">
-                  <td className="px-3 py-3" />
+                  <td className="px-2 py-3" />
                   <td className="px-3 py-3 font-mono text-xs text-slate-400">∞</td>
                   <td className="px-3 py-3 font-medium text-slate-500 dark:text-slate-400">
                     Default Policy (Fallback)
@@ -419,6 +530,7 @@ export function RulesPage() {
                   <td className="px-3 py-3">
                     <ActionBadge action={filterSettings?.default_policy || "allow"} />
                   </td>
+                  <td className="px-3 py-3 text-xs text-slate-400">Fallback</td>
                   <td className="px-3 py-3 font-mono text-xs text-slate-400">* → *</td>
                   <td className="px-3 py-3 text-xs text-slate-400">
                     Applies when no enabled rule above matches

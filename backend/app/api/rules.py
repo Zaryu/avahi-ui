@@ -68,6 +68,7 @@ def _rule_to_out(rule: FilterRule) -> RuleOut:
         record_types=list(rule.record_types_json or []),
         ip_version=rule.ip_version,
         log_matches=rule.log_matches,
+        last_match=bool(rule.last_match),
         hit_count=rule.hit_count,
         last_hit_at=rule.last_hit_at,
         created_at=rule.created_at,
@@ -578,11 +579,18 @@ async def create_rule(
     db: AsyncSession = Depends(get_db),
 ) -> RuleOut:
     cidrs = _validate_cidrs(payload.source_cidrs)
+    priority = payload.priority
+    if priority is None:
+        max_prio = (
+            await db.execute(select(func.max(FilterRule.priority)))
+        ).scalar_one_or_none() or 0
+        priority = max_prio + 10
+    last_match = False if payload.action == "log_only" else bool(payload.last_match)
     rule = FilterRule(
         name=payload.name.strip(),
         description=payload.description.strip(),
         enabled=payload.enabled,
-        priority=payload.priority,
+        priority=priority,
         action=payload.action,
         source_interfaces_json=[s.strip() for s in payload.source_interfaces if s.strip()],
         target_interfaces_json=[s.strip() for s in payload.target_interfaces if s.strip()],
@@ -593,6 +601,7 @@ async def create_rule(
         record_types_json=[s.strip().upper() for s in payload.record_types if s.strip()],
         ip_version=payload.ip_version,
         log_matches=payload.log_matches,
+        last_match=last_match,
     )
     db.add(rule)
     await db.commit()
@@ -604,7 +613,12 @@ async def create_rule(
         target=rule.name,
         actor=ctx.user,
         ip_address=get_client_ip(request, request.app.state.settings),
-        details={"id": rule.id, "action": rule.action, "priority": rule.priority},
+        details={
+            "id": rule.id,
+            "action": rule.action,
+            "priority": rule.priority,
+            "last_match": rule.last_match,
+        },
     )
     return _rule_to_out(rule)
 
@@ -626,7 +640,8 @@ async def update_rule(
     rule.name = payload.name.strip()
     rule.description = payload.description.strip()
     rule.enabled = payload.enabled
-    rule.priority = payload.priority
+    if payload.priority is not None:
+        rule.priority = payload.priority
     rule.action = payload.action
     rule.source_interfaces_json = [s.strip() for s in payload.source_interfaces if s.strip()]
     rule.target_interfaces_json = [s.strip() for s in payload.target_interfaces if s.strip()]
@@ -637,6 +652,7 @@ async def update_rule(
     rule.record_types_json = [s.strip().upper() for s in payload.record_types if s.strip()]
     rule.ip_version = payload.ip_version
     rule.log_matches = payload.log_matches
+    rule.last_match = False if payload.action == "log_only" else bool(payload.last_match)
 
     await db.commit()
     await db.refresh(rule)
@@ -647,7 +663,12 @@ async def update_rule(
         target=rule.name,
         actor=ctx.user,
         ip_address=get_client_ip(request, request.app.state.settings),
-        details={"id": rule.id, "action": rule.action, "enabled": rule.enabled},
+        details={
+            "id": rule.id,
+            "action": rule.action,
+            "enabled": rule.enabled,
+            "last_match": rule.last_match,
+        },
     )
     return _rule_to_out(rule)
 

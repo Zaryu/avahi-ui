@@ -165,7 +165,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
               <table className="w-full min-w-[560px] text-xs text-left">
                 <thead>
                   <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                    <th className="py-1.5 pr-3">Priority</th>
+                    <th className="py-1.5 pr-3">#</th>
                     <th className="py-1.5 pr-3">Rule</th>
                     <th className="py-1.5 pr-3">Action</th>
                     <th className="py-1.5 pr-3">Match</th>
@@ -175,7 +175,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {result.trace.map((step, i) => (
                     <tr key={`${step.rule_id}-${i}`}>
-                      <td className="py-1.5 pr-3 font-mono">{step.priority}</td>
+                      <td className="py-1.5 pr-3 font-mono">{i + 1}</td>
                       <td className="py-1.5 pr-3 font-medium">{step.rule_name}</td>
                       <td className="py-1.5 pr-3 uppercase font-mono">{step.action}</td>
                       <td className="py-1.5 pr-3">
