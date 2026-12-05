@@ -39,7 +39,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
       <div>
         <h3 className="text-base font-semibold">Rule Simulator (Dry Run)</h3>
         <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -47,7 +47,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
         </p>
       </div>
 
-      <form onSubmit={(e) => void handleRun(e)} className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-7 gap-3 items-end">
+      <form onSubmit={(e) => void handleRun(e)} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
         <div>
           <label className="block text-xs font-medium mb-1">Source Iface</label>
           <input
@@ -110,7 +110,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
         <button
           type="submit"
           disabled={running}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-1.5 text-sm font-medium h-[34px]"
+          className="w-full sm:col-span-2 lg:col-span-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-1.5 text-sm font-medium h-[34px]"
         >
           <Play className="h-4 w-4" />
           {running ? "Testing..." : "Simulate"}
@@ -149,7 +149,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
 
           {result.trace.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+              <table className="w-full min-w-[560px] text-xs text-left">
                 <thead>
                   <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                     <th className="py-1.5 pr-3">Priority</th>

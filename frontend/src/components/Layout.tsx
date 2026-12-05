@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -36,10 +36,24 @@ export function Layout() {
     refetchInterval: 10000,
   });
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileOpen]);
+
   const navContent = (
-    <div className="flex h-full flex-col justify-between p-4">
+    <div className="flex min-h-full flex-col justify-between gap-6 p-4">
       <div>
-        <div className="flex items-center gap-2.5 px-2 pb-6">
+        <div className="flex items-center gap-2.5 px-2 pr-10 lg:pr-2 pb-6">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-600 text-white shadow-sm">
             <Radio className="h-5 w-5" />
           </div>
@@ -142,9 +156,9 @@ export function Layout() {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-dvh flex overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <aside className="hidden lg:block w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-        <div className="sticky top-0 h-screen">{navContent}</div>
+        <div className="sticky top-0 h-dvh overflow-y-auto">{navContent}</div>
       </aside>
 
       {mobileOpen && (
@@ -153,11 +167,12 @@ export function Layout() {
             className="fixed inset-0 bg-black/50"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-64 bg-white dark:bg-slate-900 h-full border-r border-slate-200 dark:border-slate-800">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full overflow-y-auto overscroll-contain border-r border-slate-200 dark:border-slate-800">
             <button
               type="button"
+              aria-label="Close navigation"
               onClick={() => setMobileOpen(false)}
-              className="absolute top-3 right-3 p-1.5 rounded-lg text-slate-500"
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <X className="h-5 w-5" />
             </button>
@@ -167,21 +182,27 @@ export function Layout() {
       )}
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="lg:hidden flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
           <button
             type="button"
+            aria-label="Open navigation"
             onClick={() => setMobileOpen(true)}
             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700"
           >
             <Menu className="h-5 w-5" />
           </button>
           <span className="font-semibold text-sm">Avahi-UI</span>
-          <button type="button" onClick={toggle} className="p-1.5">
+          <button
+            type="button"
+            aria-label="Toggle theme"
+            onClick={toggle}
+            className="p-1.5"
+          >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto">
           <Outlet />
         </main>
       </div>

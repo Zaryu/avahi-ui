@@ -68,23 +68,23 @@ function SortableRuleRow({
             {...attributes}
             {...listeners}
             title="Drag to reorder priority"
-            className="cursor-grab text-slate-400 hover:text-slate-200 p-1"
+            className="cursor-grab active:cursor-grabbing touch-none text-slate-400 hover:text-slate-200 p-1.5"
           >
             <GripVertical className="h-4 w-4" />
           </button>
         )}
       </td>
-      <td className="px-3 py-3 font-mono text-xs">{rule.priority}</td>
+      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">{rule.priority}</td>
       <td className="px-3 py-3">
         <div className="font-medium text-sm">{rule.name}</div>
         {rule.description && (
           <div className="text-xs text-slate-400 truncate max-w-xs">{rule.description}</div>
         )}
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 whitespace-nowrap">
         <ActionBadge action={rule.action} />
       </td>
-      <td className="px-3 py-3 font-mono text-xs">
+      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
         <span>{rule.source_interfaces.length ? rule.source_interfaces.join(",") : "*"}</span>
         <span className="mx-1.5 text-slate-400">→</span>
         <span>{rule.target_interfaces.length ? rule.target_interfaces.join(",") : "*"}</span>
@@ -105,11 +105,11 @@ function SortableRuleRow({
           </div>
         )}
       </td>
-      <td className="px-3 py-3 text-xs">
+      <td className="px-3 py-3 text-xs whitespace-nowrap">
         <div className="font-mono font-semibold">{rule.hit_count}</div>
         <div className="text-[11px] text-slate-400">{formatDateTime(rule.last_hit_at)}</div>
       </td>
-      <td className="px-3 py-3 text-right">
+      <td className="px-3 py-3 text-right whitespace-nowrap">
         <div className="inline-flex items-center gap-2">
           <input
             type="checkbox"
@@ -243,7 +243,7 @@ export function RulesPage() {
         </div>
 
         {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {(presetsQ.data || []).length > 0 && (
               <select
                 defaultValue=""
@@ -260,7 +260,7 @@ export function RulesPage() {
                   setModalOpen(true);
                   e.target.value = "";
                 }}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium"
+                className="w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium"
               >
                 <option value="" disabled>
                   + From Preset...
@@ -280,7 +280,7 @@ export function RulesPage() {
                 });
                 setModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-sm font-medium"
+              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-sm font-medium"
             >
               <Plus className="h-4 w-4" />
               New Rule
@@ -296,9 +296,9 @@ export function RulesPage() {
       )}
 
       {/* Mode & Default Policy Bar */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div>
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="min-w-0">
             <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">
               Filtering & Reflection Mode
             </div>
@@ -311,7 +311,7 @@ export function RulesPage() {
                   default_policy: filterSettings?.default_policy || "allow",
                 })
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-medium"
+              className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-medium"
             >
               <option value="policy_reflector">
                 Policy Reflector Engine (Full Rules & Block History)
@@ -322,7 +322,7 @@ export function RulesPage() {
             </select>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">
               Default Fallback Policy (when a Repeater matches)
             </div>
@@ -335,7 +335,7 @@ export function RulesPage() {
                   default_policy: e.target.value as DefaultPolicy,
                 })
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-medium"
+              className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-medium"
             >
               <option value="allow">ALLOW unmatched traffic on configured repeaters</option>
               <option value="block">BLOCK unmatched traffic (Zero-Trust)</option>
@@ -343,9 +343,11 @@ export function RulesPage() {
           </div>
         </div>
 
-        <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-          <Sparkles className="h-4 w-4 text-sky-500" />
-          Traffic only crosses interfaces linked by an active Repeater; matching rules evaluate top-to-bottom.
+        <div className="text-xs text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
+          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-sky-500" />
+          <span>
+            Traffic only crosses interfaces linked by an active Repeater; matching rules evaluate top-to-bottom.
+          </span>
         </div>
       </div>
 
@@ -373,7 +375,7 @@ export function RulesPage() {
           collisionDetection={closestCenter}
           onDragEnd={(e) => void handleDragEnd(e)}
         >
-          <table className="w-full text-sm text-left">
+          <table className="w-full min-w-[760px] text-sm text-left">
             <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="px-3 py-3 w-10" />

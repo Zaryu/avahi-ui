@@ -192,7 +192,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
   const activeCount = repeaters.filter((r) => r.enabled).length;
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -290,7 +290,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 cursor-pointer">
                   <input
                     type="checkbox"
@@ -451,31 +451,33 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
             <input
               value={customIface}
               onChange={(e) => setCustomIface(e.target.value)}
               placeholder="Custom interface (e.g. og, eg, ug, eth3)"
-              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-xs"
+              className="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-xs"
             />
-            <button
-              type="button"
-              onClick={() => addCustomTo(sourceInterfaces, setSourceInterfaces)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
-            >
-              + Add to Source
-            </button>
-            <button
-              type="button"
-              onClick={() => addCustomTo(targetInterfaces, setTargetInterfaces)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
-            >
-              + Add to Target
-            </button>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => addCustomTo(sourceInterfaces, setSourceInterfaces)}
+                className="flex-1 sm:flex-none rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
+              >
+                + Add to Source
+              </button>
+              <button
+                type="button"
+                onClick={() => addCustomTo(targetInterfaces, setTargetInterfaces)}
+                className="flex-1 sm:flex-none rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
+              >
+                + Add to Target
+              </button>
+            </div>
           </div>
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-            <div className="font-mono">
+            <div className="font-mono break-all min-w-0">
               <span className="text-slate-700 dark:text-slate-200">
                 {sourceInterfaces.length ? sourceInterfaces.join(", ") : "(select source)"}
               </span>
@@ -503,7 +505,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
               <select
                 value={bidirectional ? "bidirectional" : "directional"}
                 onChange={(e) => setBidirectional(e.target.value === "bidirectional")}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
+                className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
               >
                 <option value="bidirectional">↔ Bidirectional (both ways / mesh)</option>
                 <option value="directional">→ Directional (source to target only)</option>

@@ -256,7 +256,7 @@ export function MdnsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+      <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-2 -mx-1 px-1">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -266,7 +266,7 @@ export function MdnsPage() {
               setConfError(null);
               setConfNotice(null);
             }}
-            className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+            className={`whitespace-nowrap shrink-0 rounded-lg px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
               tab === t.id
                 ? "bg-sky-600 text-white"
                 : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800"
@@ -291,17 +291,17 @@ export function MdnsPage() {
       {/* TAB 1: LIVE SERVICES */}
       {tab === "live" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <input
               value={liveQ}
               onChange={(e) => setLiveQ(e.target.value)}
               placeholder="Search instance, service type, hostname, IP..."
-              className="flex-1 min-w-[220px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              className="sm:col-span-2 w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
             />
             <select
               value={liveIface}
               onChange={(e) => setLiveIface(e.target.value)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
             >
               <option value="">All Interfaces</option>
               {(interfacesQ.data || []).map((i) => (
@@ -313,7 +313,7 @@ export function MdnsPage() {
             <select
               value={liveStatus}
               onChange={(e) => setLiveStatus(e.target.value)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
             >
               <option value="active">Active</option>
               <option value="all">All Statuses</option>
@@ -322,7 +322,7 @@ export function MdnsPage() {
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full min-w-[740px] text-sm text-left">
               <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Instance</th>
@@ -357,12 +357,12 @@ export function MdnsPage() {
                         <div>{svc.hostname || "—"}</div>
                         <div className="text-slate-400">{svc.ipv4 || svc.ipv6 || ""}</div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">{svc.port ?? "—"}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{svc.interface}</td>
-                      <td className="px-4 py-3 text-xs text-slate-500">
+                      <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{svc.port ?? "—"}</td>
+                      <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{svc.interface}</td>
+                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
                         {formatDateTime(svc.last_seen_at)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         {isAdmin && (
                           <button
                             type="button"
@@ -397,8 +397,8 @@ export function MdnsPage() {
       {/* TAB 2: MDNS HISTORY */}
       {tab === "history" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-3 flex-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1 min-w-0">
               <input
                 value={histQ}
                 onChange={(e) => {
@@ -406,7 +406,7 @@ export function MdnsPage() {
                   setHistOffset(0);
                 }}
                 placeholder="Search service, instance, hostname, IP..."
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                className="sm:col-span-2 w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               />
               <select
                 value={histType}
@@ -414,7 +414,7 @@ export function MdnsPage() {
                   setHistType(e.target.value);
                   setHistOffset(0);
                 }}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               >
                 <option value="all">All Event Types</option>
                 <option value="DISCOVERED">DISCOVERED</option>
@@ -426,7 +426,7 @@ export function MdnsPage() {
             </div>
             <a
               href={`/api/v1/mdns/history?format=csv&event_type=${encodeURIComponent(histType)}&q=${encodeURIComponent(histQ)}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="w-full sm:w-auto justify-center shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" />
               Export CSV
@@ -434,7 +434,7 @@ export function MdnsPage() {
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full min-w-[680px] text-sm text-left">
               <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Timestamp</th>
@@ -448,12 +448,12 @@ export function MdnsPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {(histQry.data?.items || []).map((ev) => (
                   <tr key={ev.id}>
-                    <td className="px-4 py-2.5 text-xs text-slate-500">
+                    <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">
                       {formatDateTime(ev.timestamp)}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs">{ev.event_type}</td>
-                    <td className="px-4 py-2.5 font-mono text-xs">{ev.interface}</td>
-                    <td className="px-4 py-2.5 font-mono text-xs">{ev.src_ip || "—"}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{ev.event_type}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{ev.interface}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{ev.src_ip || "—"}</td>
                     <td className="px-4 py-2.5 font-mono text-xs">{ev.service_type || "—"}</td>
                     <td className="px-4 py-2.5 text-xs">
                       {ev.instance_name || ev.hostname || "—"}
@@ -464,7 +464,7 @@ export function MdnsPage() {
             </table>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>Total events: {histQry.data?.total ?? 0}</span>
             <div className="flex gap-2">
               <button
@@ -508,12 +508,12 @@ export function MdnsPage() {
                   key={svc.id}
                   className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2"
                 >
-                  <div className="flex items-center justify-between">
-                    <div>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       <div className="font-semibold text-sm">{svc.name}</div>
-                      <div className="font-mono text-xs text-slate-400">{svc.filename}</div>
+                      <div className="font-mono text-xs text-slate-400 break-all">{svc.filename}</div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs ${
                           svc.enabled
@@ -573,7 +573,7 @@ export function MdnsPage() {
           {isAdmin && (
             <form
               onSubmit={(e) => void handleSaveStaticSvc(e)}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 h-fit"
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4 h-fit"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">
@@ -611,7 +611,7 @@ export function MdnsPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Filename Slug</label>
                   <input
@@ -658,7 +658,7 @@ export function MdnsPage() {
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium mb-1">Service Type</label>
                       <input
@@ -723,8 +723,8 @@ export function MdnsPage() {
 
       {/* TAB 4: STATIC HOSTS */}
       {tab === "static-hosts" && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">Static Hosts (/etc/avahi/hosts)</h3>
               <p className="text-xs text-slate-400">
@@ -732,7 +732,7 @@ export function MdnsPage() {
               </p>
             </div>
             {isAdmin && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -760,7 +760,10 @@ export function MdnsPage() {
               <div className="text-sm text-slate-400 py-4">No static host entries configured.</div>
             ) : (
               hostsDraft.map((h, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-3 items-center">
+                <div
+                  key={idx}
+                  className="flex flex-col sm:grid sm:grid-cols-12 gap-2 sm:gap-3 sm:items-center rounded-lg sm:rounded-none border border-slate-200/70 dark:border-slate-800/70 sm:border-0 p-2.5 sm:p-0"
+                >
                   <input
                     disabled={!isAdmin}
                     value={h.ip}
@@ -770,7 +773,7 @@ export function MdnsPage() {
                       setHostsDraft(next);
                     }}
                     placeholder="192.168.20.50"
-                    className="col-span-5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono"
+                    className="w-full sm:col-span-5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono"
                   />
                   <input
                     disabled={!isAdmin}
@@ -781,15 +784,16 @@ export function MdnsPage() {
                       setHostsDraft(next);
                     }}
                     placeholder="printer.local"
-                    className="col-span-6 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono"
+                    className="w-full sm:col-span-6 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono"
                   />
                   {isAdmin && (
                     <button
                       type="button"
                       onClick={() => setHostsDraft(hostsDraft.filter((_, i) => i !== idx))}
-                      className="col-span-1 text-rose-500 hover:text-rose-400 flex justify-center"
+                      className="self-end sm:self-auto sm:col-span-1 text-rose-500 hover:text-rose-400 inline-flex items-center gap-1 sm:justify-center text-xs"
                     >
                       <Trash2 className="h-4 w-4" />
+                      <span className="sm:hidden">Remove</span>
                     </button>
                   )}
                 </div>
@@ -804,8 +808,8 @@ export function MdnsPage() {
         <div className="space-y-6">
           {/* Service Controls & Interfaces */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 min-w-0 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold">avahi-daemon Service Control</h3>
                   <p className="text-xs text-slate-400">
@@ -847,22 +851,24 @@ export function MdnsPage() {
                 )}
               </div>
 
-              <div className="rounded-lg bg-slate-950 text-slate-300 p-3 font-mono text-[11px] max-h-48 overflow-y-auto space-y-0.5">
+              <div className="rounded-lg bg-slate-950 text-slate-300 p-3 font-mono text-[11px] max-h-48 overflow-auto overscroll-contain space-y-0.5">
                 {(logsQ.data?.lines || []).map((line, i) => (
-                  <div key={i}>{line}</div>
+                  <div key={i} className="whitespace-pre">
+                    {line}
+                  </div>
                 ))}
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 min-w-0 space-y-3">
               <h3 className="text-sm font-semibold">Detected LXC Network Interfaces</h3>
               <div className="space-y-2 text-xs">
                 {(interfacesQ.data || []).map((iface) => (
                   <div
                     key={iface.name}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 p-2.5"
+                    className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 p-2.5"
                   >
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="font-mono font-semibold">
                         {iface.name}{" "}
                         {iface.vlan_id != null && (
@@ -871,11 +877,11 @@ export function MdnsPage() {
                           </span>
                         )}
                       </div>
-                      <div className="font-mono text-slate-400">
+                      <div className="font-mono text-slate-400 break-all">
                         {[...iface.ipv4_addresses, ...iface.ipv6_addresses].join(", ") || "No IP"}
                       </div>
                     </div>
-                    <div className="text-right font-mono">
+                    <div className="text-left sm:text-right font-mono shrink-0">
                       <div
                         className={
                           iface.is_usable_for_mdns ? "text-emerald-500" : "text-slate-400"
@@ -891,7 +897,7 @@ export function MdnsPage() {
           </div>
 
           {/* avahi-daemon.conf Structured Editor */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 min-w-0 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold">avahi-daemon.conf Editor</h3>
@@ -900,7 +906,7 @@ export function MdnsPage() {
                 </p>
               </div>
               {isAdmin && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => void handlePreviewDiff()}
@@ -921,7 +927,7 @@ export function MdnsPage() {
             </div>
 
             {diffPreview !== null && (
-              <pre className="rounded-lg bg-slate-950 text-emerald-300 p-3 text-xs font-mono overflow-x-auto">
+              <pre className="rounded-lg bg-slate-950 text-emerald-300 p-3 text-xs font-mono max-h-64 overflow-auto">
                 {diffPreview}
               </pre>
             )}
@@ -963,7 +969,7 @@ export function MdnsPage() {
                   disabled={!isAdmin}
                   value={confSections.server?.["use-ipv4"] || "yes"}
                   onChange={(e) => setConfField("server", "use-ipv4", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                  className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="yes">yes</option>
                   <option value="no">no</option>
@@ -975,7 +981,7 @@ export function MdnsPage() {
                   disabled={!isAdmin}
                   value={confSections.server?.["use-ipv6"] || "yes"}
                   onChange={(e) => setConfField("server", "use-ipv6", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                  className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="yes">yes</option>
                   <option value="no">no</option>
@@ -987,7 +993,7 @@ export function MdnsPage() {
                   disabled={!isAdmin}
                   value={confSections["wide-area"]?.["enable-wide-area"] || "yes"}
                   onChange={(e) => setConfField("wide-area", "enable-wide-area", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                  className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="yes">yes</option>
                   <option value="no">no</option>
@@ -999,7 +1005,7 @@ export function MdnsPage() {
                   disabled={!isAdmin}
                   value={confSections.publish?.["publish-hinfo"] || "no"}
                   onChange={(e) => setConfField("publish", "publish-hinfo", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                  className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="no">no</option>
                   <option value="yes">yes</option>
@@ -1011,7 +1017,7 @@ export function MdnsPage() {
                   disabled={!isAdmin}
                   value={confSections.reflector?.["enable-reflector"] || "no"}
                   onChange={(e) => setConfField("reflector", "enable-reflector", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                  className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="no">no (default — no Avahi reflection unless configured)</option>
                   <option value="yes">yes (Native Avahi Reflector)</option>
@@ -1039,16 +1045,16 @@ export function MdnsPage() {
                   (backupsQ.data || []).map((b) => (
                     <div
                       key={b.id}
-                      className="flex items-center justify-between rounded border border-slate-200 dark:border-slate-800 px-3 py-1.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 dark:border-slate-800 px-3 py-1.5"
                     >
-                      <span className="font-mono">
+                      <span className="font-mono break-all min-w-0">
                         {b.id} · {formatBytes(b.size_bytes)} · {formatDateTime(b.created_at)}
                       </span>
                       {isAdmin && (
                         <button
                           type="button"
                           onClick={() => void handleRollback(b.id)}
-                          className="inline-flex items-center gap-1 text-sky-500 hover:underline"
+                          className="shrink-0 inline-flex items-center gap-1 text-sky-500 hover:underline"
                         >
                           <RotateCcw className="h-3 w-3" />
                           Rollback

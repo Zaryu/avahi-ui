@@ -32,8 +32,8 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-100 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl space-y-6">
+    <div className="min-h-dvh flex items-center justify-center bg-slate-950 text-slate-100 p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-8 shadow-2xl space-y-6">
         <div className="flex items-center gap-3">
           <div className="h-11 w-11 rounded-xl bg-sky-600 flex items-center justify-center text-white">
             <Radio className="h-6 w-6" />

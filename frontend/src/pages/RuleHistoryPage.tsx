@@ -63,7 +63,7 @@ export function RuleHistoryPage() {
       </div>
 
       {/* Action Filter Pills */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
         {ACTION_FILTERS.map((f) => (
           <button
             key={f.id}
@@ -72,7 +72,7 @@ export function RuleHistoryPage() {
               setAction(f.id);
               setOffset(0);
             }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            className={`whitespace-nowrap shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
               action === f.id
                 ? "bg-sky-600 text-white"
                 : "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
@@ -100,7 +100,7 @@ export function RuleHistoryPage() {
             setRuleId(e.target.value);
             setOffset(0);
           }}
-          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+          className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
         >
           <option value="">All Rules</option>
           {(rulesQ.data || []).map((r) => (
@@ -115,7 +115,7 @@ export function RuleHistoryPage() {
             setSrcInterface(e.target.value);
             setOffset(0);
           }}
-          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+          className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
         >
           <option value="">Any Source NIC</option>
           {(interfacesQ.data || []).map((i) => (
@@ -130,7 +130,7 @@ export function RuleHistoryPage() {
             setDstInterface(e.target.value);
             setOffset(0);
           }}
-          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+          className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
         >
           <option value="">Any Target NIC</option>
           {(interfacesQ.data || []).map((i) => (
@@ -143,7 +143,7 @@ export function RuleHistoryPage() {
 
       {/* Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-        <table className="w-full text-sm text-left">
+        <table className="w-full min-w-[820px] text-sm text-left">
           <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
             <tr>
               <th className="px-4 py-3">Timestamp</th>
@@ -187,7 +187,7 @@ export function RuleHistoryPage() {
                     {item.dst_interfaces.length ? item.dst_interfaces.join(", ") : "*"}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs">{item.src_ip}</td>
-                  <td className="px-4 py-3 text-xs">
+                  <td className="px-4 py-3 text-xs max-w-xs break-all">
                     <div className="font-mono font-medium">
                       {item.service_type || item.record_name}
                     </div>
@@ -229,7 +229,7 @@ export function RuleHistoryPage() {
         </table>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-slate-500">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <span>Total entries: {historyQ.data?.total ?? 0}</span>
         <div className="flex gap-2">
           <button

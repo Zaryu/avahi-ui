@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { apiFetch } from "../api/client";
 import type { StreamEvent } from "../api/types";
 import { ActionBadge, RepeatBadge } from "../components/Badges";
 import { RepeaterManager } from "../components/RepeaterManager";
+import { RuleModal } from "../components/RuleModal";
 import { mergeStreamEvent } from "../hooks/useLiveStream";
 import { LoginPage } from "../pages/LoginPage";
 
@@ -269,5 +270,32 @@ describe("Avahi-UI Frontend Components", () => {
     expect(list[0].repeat_count).toBe(1);
     expect(list[1].record_name).toBe("ecb5fa899f13.local");
     expect(list[1].repeat_count).toBe(3);
+  });
+
+  it("renders RuleModal with mobile-safe viewport bounds, locks body scroll, and closes on Escape", () => {
+    const onClose = vi.fn();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    const { unmount } = render(
+      <RuleModal
+        open={true}
+        interfaces={[]}
+        discoveredServices={["_airplay._tcp"]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog.firstElementChild?.className).toContain("max-h-[92dvh]");
+    expect(dialog.querySelector(".overflow-y-auto")).not.toBeNull();
+    expect(document.body.style.overflow).toBe("hidden");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(document.body.style.overflow).toBe("");
   });
 });
