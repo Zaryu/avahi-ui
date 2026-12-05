@@ -29,6 +29,8 @@ import type {
   TimeRange,
   User,
   UserRole,
+  WebUiSettings,
+  WebUiSettingsPayload,
 } from "./types";
 
 export class ApiError extends Error {
@@ -339,6 +341,12 @@ export const api = {
   getRetention: () => apiFetch<RetentionResponse>("/settings/retention"),
   updateRetention: (payload: RetentionSettings) =>
     apiFetch<{ retention: RetentionSettings }>("/settings/retention", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getWebUiSettings: () => apiFetch<WebUiSettings>("/settings/web-ui"),
+  updateWebUiSettings: (payload: WebUiSettingsPayload) =>
+    apiFetch<WebUiSettings>("/settings/web-ui", {
       method: "PUT",
       body: JSON.stringify(payload),
     }),

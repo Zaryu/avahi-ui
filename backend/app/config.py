@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     # Default bind inside isolated LXC container; overridable via AVAHI_UI_HOST
     host: str = "0.0.0.0"  # nosec B104
     port: int = 8080
+    web_interfaces: str = ""
     data_dir: Path = Field(default=Path("/var/lib/avahi-ui"))
     config_dir: Path = Field(default=Path("/etc/avahi-ui"))
     avahi_dir: Path = Field(default=Path("/etc/avahi"))

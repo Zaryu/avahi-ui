@@ -13,7 +13,7 @@ Environment="PYTHONUNBUFFERED=1"
 Environment="AVAHI_UI_HOST=0.0.0.0"
 Environment="AVAHI_UI_PORT=8080"
 EnvironmentFile=-/etc/avahi-ui/config.env
-ExecStart=/opt/avahi-ui/venv/bin/uvicorn app.main:app --host ${AVAHI_UI_HOST} --port ${AVAHI_UI_PORT}
+ExecStart=/opt/avahi-ui/venv/bin/python -m app.server
 Restart=on-failure
 RestartSec=3
 

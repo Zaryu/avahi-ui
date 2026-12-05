@@ -380,6 +380,28 @@ export interface RetentionSettings {
   rule_dedup_window_seconds: number;
 }
 
+export interface WebUiSettings {
+  bind_all: boolean;
+  interfaces: string[];
+  allow_loopback: boolean;
+  port: number;
+  env_host: string;
+  managed_by_server: boolean;
+  active_bindings: string[];
+  active_interfaces: string[];
+  warnings: string[];
+  current_request_ip: string | null;
+  current_request_interface: string | null;
+  rebind_scheduled: boolean;
+  restart_required: boolean;
+}
+
+export interface WebUiSettingsPayload {
+  bind_all: boolean;
+  interfaces: string[];
+  allow_loopback: boolean;
+}
+
 export interface RetentionResponse {
   retention: RetentionSettings;
   stats: {

@@ -13,6 +13,8 @@ from app.api.schemas import (
     OidcSettingsUpdateRequest,
     OidcTestRequest,
     RetentionSettingsUpdateRequest,
+    WebUiSettingsOut,
+    WebUiSettingsUpdateRequest,
 )
 from app.auth.dependencies import (
     AuthContext,
@@ -22,11 +24,20 @@ from app.auth.dependencies import (
 )
 from app.auth.oidc import OidcError, OidcService, validate_issuer_url
 from app.auth.sessions import get_client_ip
+from app.avahi.network import InterfaceInfo, NetworkInterfaceService
 from app.avahi.services_manager import AvahiStaticManager
 from app.config import SecretBox, Settings
 from app.db.models import AppSetting, AuditLog, FilterRule, InterfaceRepeater, OidcProvider
 from app.db.retention import get_db_stats, get_retention_settings, prune_old_data
 from app.security.redaction import redact_dict
+from app.web_ui import (
+    WebUiBindingConfig,
+    WebUiServerController,
+    detect_request_interface,
+    get_web_ui_settings,
+    normalize_web_ui_config,
+    save_web_ui_settings,
+)
 
 router = APIRouter(tags=["settings"])
 
@@ -225,6 +236,138 @@ async def run_prune(
         details=deleted,
     )
     return deleted
+
+
+def _build_web_ui_out(
+    *,
+    request: Request,
+    settings: Settings,
+    cfg: WebUiBindingConfig,
+    interfaces: list[InterfaceInfo],
+    controller: WebUiServerController | None,
+    rebind_scheduled: bool = False,
+    restart_required: bool = False,
+) -> WebUiSettingsOut:
+    server_info = request.scope.get("server")
+    local_host = (
+        str(server_info[0])
+        if isinstance(server_info, (tuple, list)) and len(server_info) >= 1
+        else None
+    )
+    req_ip, req_iface = detect_request_interface(local_host, interfaces)
+
+    if controller is not None:
+        active_bindings = list(controller.active_bindings)
+        active_interfaces = list(controller.active_interfaces)
+        warnings = list(controller.warnings)
+    elif cfg.bind_all:
+        active_bindings = [f"{settings.host}:{settings.port}"]
+        active_interfaces = ["*"]
+        warnings = []
+    else:
+        targets = list(cfg.interfaces)
+        if cfg.allow_loopback and "lo" not in targets:
+            targets.append("lo")
+        active_bindings = [f"0.0.0.0%{name}:{settings.port}" for name in targets]
+        active_interfaces = targets
+        warnings = []
+
+    return WebUiSettingsOut(
+        bind_all=cfg.bind_all,
+        interfaces=cfg.interfaces,
+        allow_loopback=cfg.allow_loopback,
+        port=settings.port,
+        env_host=settings.host,
+        managed_by_server=controller is not None,
+        active_bindings=active_bindings,
+        active_interfaces=active_interfaces,
+        warnings=warnings,
+        current_request_ip=req_ip,
+        current_request_interface=req_iface,
+        rebind_scheduled=rebind_scheduled,
+        restart_required=restart_required,
+    )
+
+
+@router.get("/settings/web-ui", response_model=WebUiSettingsOut)
+async def get_web_ui(
+    request: Request,
+    _ctx: AuthContext = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> WebUiSettingsOut:
+    settings: Settings = request.app.state.settings
+    network_svc: NetworkInterfaceService = request.app.state.network_service
+    controller: WebUiServerController | None = getattr(
+        request.app.state, "web_ui_controller", None
+    )
+    cfg = await get_web_ui_settings(db, settings)
+    interfaces = await network_svc.list_interfaces(include_loopback=True)
+    return _build_web_ui_out(
+        request=request,
+        settings=settings,
+        cfg=cfg,
+        interfaces=interfaces,
+        controller=controller,
+    )
+
+
+@router.put("/settings/web-ui", response_model=WebUiSettingsOut)
+async def update_web_ui(
+    payload: WebUiSettingsUpdateRequest,
+    request: Request,
+    ctx: AuthContext = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> WebUiSettingsOut:
+    settings: Settings = request.app.state.settings
+    network_svc: NetworkInterfaceService = request.app.state.network_service
+    controller: WebUiServerController | None = getattr(
+        request.app.state, "web_ui_controller", None
+    )
+
+    try:
+        cfg = normalize_web_ui_config(
+            payload.bind_all,
+            payload.interfaces,
+            payload.allow_loopback,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    interfaces = await network_svc.list_interfaces(include_loopback=True)
+    if not cfg.bind_all and cfg.interfaces:
+        known = {iface.name for iface in interfaces}
+        unknown = [name for name in cfg.interfaces if name not in known]
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown network interface(s): {', '.join(unknown)}",
+            )
+
+    await save_web_ui_settings(db, cfg)
+    await record_audit_log(
+        db,
+        event_type="web_ui_settings_updated",
+        target="app_settings",
+        actor=ctx.user,
+        ip_address=get_client_ip(request, settings),
+        details=cfg.to_dict(),
+    )
+
+    rebind_scheduled = False
+    restart_required = True
+    if controller is not None:
+        rebind_scheduled = controller.request_rebind(delay=0.35)
+        restart_required = not rebind_scheduled
+
+    return _build_web_ui_out(
+        request=request,
+        settings=settings,
+        cfg=cfg,
+        interfaces=interfaces,
+        controller=controller,
+        rebind_scheduled=rebind_scheduled,
+        restart_required=restart_required,
+    )
 
 
 @router.get("/settings/export")

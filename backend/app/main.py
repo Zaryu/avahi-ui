@@ -35,6 +35,7 @@ from app.mdns_filter.event_bus import EventBus
 from app.mdns_filter.nftables import NftablesController
 from app.mdns_filter.reflector import MdnsPolicyReflector
 from app.security.redaction import SecurityHeadersMiddleware, install_log_redaction
+from app.web_ui import WebUiServerController
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     oidc_transport: httpx.AsyncBaseTransport | None = None,
+    web_ui_controller: WebUiServerController | None = None,
 ) -> FastAPI:
     """Create and configure the Avahi-UI FastAPI application."""
     cfg = settings or get_settings()
@@ -142,6 +144,7 @@ def create_app(
         app.state.reflector = reflector
         app.state.oidc_service = oidc_service
         app.state.nftables = nftables
+        app.state.web_ui_controller = web_ui_controller
 
         await _seed_defaults(app, cfg, secret_box)
         await avahi_browser.start()
@@ -154,6 +157,7 @@ def create_app(
             prune_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await prune_task
+            event_bus.close_all()
             await reflector.stop()
             await avahi_browser.stop()
             await engine.dispose()

@@ -13,6 +13,7 @@ from app.auth.passwords import hash_password, validate_password_strength
 from app.config import BootstrapTokenManager, SecretBox, Settings
 from app.db.database import create_engine_and_sessionmaker, run_migrations
 from app.db.models import AuditLog, OidcProvider, User
+from app.web_ui import normalize_web_ui_config, save_web_ui_settings
 
 
 async def _cmd_create_admin(settings: Settings, username: str, password: str | None) -> int:
@@ -145,6 +146,50 @@ def _cmd_check_config(settings: Settings) -> int:
     return 0
 
 
+async def _cmd_set_web_interface(
+    settings: Settings,
+    interfaces: list[str],
+    *,
+    bind_all: bool,
+    allow_loopback: bool,
+) -> int:
+    try:
+        cfg = normalize_web_ui_config(bind_all, interfaces, allow_loopback)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    settings.ensure_directories()
+    await run_migrations(settings.resolved_db_url)
+    engine, session_factory = create_engine_and_sessionmaker(settings.resolved_db_url)
+    try:
+        async with session_factory() as db:
+            await save_web_ui_settings(db, cfg)
+            db.add(
+                AuditLog(
+                    actor_username="cli:avahi-ui-ctl",
+                    event_type="web_ui_settings_updated",
+                    target="app_settings",
+                    details_json=cfg.to_dict(),
+                )
+            )
+            await db.commit()
+    finally:
+        await engine.dispose()
+
+    if cfg.bind_all:
+        print("Web UI interface binding reset to All Interfaces (*).")
+    else:
+        targets = ", ".join([*cfg.interfaces, *(["lo"] if cfg.allow_loopback else [])])
+        print(f"Web UI interface binding restricted to: {targets}")
+    print("Restart avahi-ui to apply: systemctl restart avahi-ui")
+    return 0
+
+
+async def _cmd_reset_web_interface(settings: Settings) -> int:
+    return await _cmd_set_web_interface(settings, [], bind_all=True, allow_loopback=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="avahi-ui-ctl", description="Avahi-UI management CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -161,6 +206,19 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("show-bootstrap-token", help="Print the first-run setup bootstrap token")
     sub.add_parser("check-config", help="Validate runtime directories and master key")
 
+    p_web = sub.add_parser(
+        "set-web-interface",
+        help="Restrict Web UI HTTP listener to specific interface(s)",
+    )
+    p_web.add_argument("interfaces", nargs="*", help="Interface name(s), e.g. eth0 eth1")
+    p_web.add_argument("--all", action="store_true", help="Listen on all interfaces (*)")
+    p_web.add_argument(
+        "--no-loopback",
+        action="store_true",
+        help="Do not automatically also bind loopback (lo)",
+    )
+    sub.add_parser("reset-web-interface", help="Reset Web UI listener to all interfaces (*)")
+
     args = parser.parse_args(argv)
     settings = Settings()
 
@@ -174,6 +232,17 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_show_bootstrap_token(settings)
     if args.command == "check-config":
         return _cmd_check_config(settings)
+    if args.command == "set-web-interface":
+        return asyncio.run(
+            _cmd_set_web_interface(
+                settings,
+                list(args.interfaces),
+                bind_all=bool(args.all),
+                allow_loopback=not bool(args.no_loopback),
+            )
+        )
+    if args.command == "reset-web-interface":
+        return asyncio.run(_cmd_reset_web_interface(settings))
     return 1
 
 

@@ -9,9 +9,10 @@ import { RepeaterManager } from "../components/RepeaterManager";
 import { RuleModal } from "../components/RuleModal";
 import { mergeStreamEvent } from "../hooks/useLiveStream";
 import { LoginPage } from "../pages/LoginPage";
+import { SettingsPage } from "../pages/SettingsPage";
 
-vi.mock("../hooks/useAuth", () => ({
-  useAuth: () => ({
+const { mockUseAuth, defaultAuthState } = vi.hoisted(() => {
+  const defaultAuth = () => ({
     loading: false,
     status: {
       setup_required: false,
@@ -19,18 +20,27 @@ vi.mock("../hooks/useAuth", () => ({
       oidc_enabled: true,
       oidc_display_name: "Authentik SSO",
     },
-    user: null,
+    user: null as { id: number; username: string; role: "admin" | "viewer"; auth_source: string } | null,
     isAdmin: false,
     login: vi.fn(),
     setup: vi.fn(),
     logout: vi.fn(),
     refresh: vi.fn(),
-  }),
+  });
+  return {
+    defaultAuthState: defaultAuth,
+    mockUseAuth: vi.fn(defaultAuth),
+  };
+});
+
+vi.mock("../hooks/useAuth", () => ({
+  useAuth: mockUseAuth,
 }));
 
 describe("Avahi-UI Frontend Components", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    mockUseAuth.mockImplementation(defaultAuthState);
     document.cookie = "avahi_ui_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   });
 
@@ -297,5 +307,141 @@ describe("Avahi-UI Frontend Components", () => {
 
     unmount();
     expect(document.body.style.overflow).toBe("");
+  });
+
+  it("renders Web UI Access tab in SettingsPage with lockout warning and submits selection", async () => {
+    mockUseAuth.mockReturnValue({
+      ...defaultAuthState(),
+      user: { id: 1, username: "admin", role: "admin", auth_source: "local" },
+      isAdmin: true,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/users") || url.endsWith("/sessions")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/mdns/interfaces")) {
+        return new Response(
+          JSON.stringify([
+            {
+              name: "eth0",
+              index: 2,
+              operstate: "UP",
+              mac: null,
+              mtu: 1500,
+              multicast: true,
+              is_loopback: false,
+              vlan_id: 10,
+              ipv4_addresses: ["192.168.10.2/24"],
+              ipv6_addresses: [],
+              is_usable_for_mdns: true,
+            },
+            {
+              name: "eth1",
+              index: 3,
+              operstate: "UP",
+              mac: null,
+              mtu: 1500,
+              multicast: true,
+              is_loopback: false,
+              vlan_id: 20,
+              ipv4_addresses: ["192.168.20.2/24"],
+              ipv6_addresses: [],
+              is_usable_for_mdns: true,
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/settings/web-ui") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            bind_all: true,
+            interfaces: [],
+            allow_loopback: true,
+            port: 8080,
+            env_host: "0.0.0.0",
+            managed_by_server: true,
+            active_bindings: ["0.0.0.0:8080"],
+            active_interfaces: ["*"],
+            warnings: [],
+            current_request_ip: "192.168.10.2",
+            current_request_interface: "eth0",
+            rebind_scheduled: false,
+            restart_required: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/settings/web-ui") && method === "PUT") {
+        const body = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            bind_all: body.bind_all,
+            interfaces: body.interfaces,
+            allow_loopback: body.allow_loopback,
+            port: 8080,
+            env_host: "0.0.0.0",
+            managed_by_server: true,
+            active_bindings: ["0.0.0.0:8080"],
+            active_interfaces: ["*"],
+            warnings: [],
+            current_request_ip: "192.168.10.2",
+            current_request_interface: "eth0",
+            rebind_scheduled: true,
+            restart_required: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <SettingsPage />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Web UI Access" }));
+
+    await waitFor(() => expect(screen.getByText("0.0.0.0:8080")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Specific Interface\(s\) Only/i }));
+
+    await waitFor(() => expect(screen.getByText("Current connection")).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/eth1/i));
+
+    expect(screen.getByText(/Lockout Warning: You are currently connected via/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save & Apply Interface Binding/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Web UI interface settings saved\. Rebinding HTTP listeners now/i)
+      ).toBeInTheDocument()
+    );
+
+    const putCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        typeof url === "string" &&
+        url.endsWith("/settings/web-ui") &&
+        (init?.method || "").toUpperCase() === "PUT"
+    );
+    expect(putCall).toBeDefined();
+    expect(JSON.parse(String(putCall?.[1]?.body || "{}"))).toEqual({
+      bind_all: false,
+      interfaces: ["eth1"],
+      allow_loopback: true,
+    });
   });
 });

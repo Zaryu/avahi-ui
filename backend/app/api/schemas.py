@@ -224,3 +224,25 @@ class RetentionSettingsUpdateRequest(BaseModel):
     rollup_1h_days: int = Field(ge=1, le=3650)
     audit_logs_days: int = Field(ge=1, le=3650)
     rule_dedup_window_seconds: int = Field(ge=1, le=300)
+
+
+class WebUiSettingsOut(BaseModel):
+    bind_all: bool
+    interfaces: list[str]
+    allow_loopback: bool
+    port: int
+    env_host: str
+    managed_by_server: bool
+    active_bindings: list[str]
+    active_interfaces: list[str]
+    warnings: list[str]
+    current_request_ip: str | None = None
+    current_request_interface: str | None = None
+    rebind_scheduled: bool = False
+    restart_required: bool = False
+
+
+class WebUiSettingsUpdateRequest(BaseModel):
+    bind_all: bool = True
+    interfaces: list[str] = Field(default_factory=list)
+    allow_loopback: bool = True

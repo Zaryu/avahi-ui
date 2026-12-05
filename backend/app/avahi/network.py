@@ -92,6 +92,20 @@ def parse_ip_json(addr_json: str, link_json: str | None = None) -> list[Interfac
     return results
 
 
+MOCK_LOOPBACK_INTERFACE = InterfaceInfo(
+    name="lo",
+    index=1,
+    operstate="UNKNOWN",
+    mac="00:00:00:00:00:00",
+    mtu=65536,
+    multicast=False,
+    is_loopback=True,
+    vlan_id=None,
+    ipv4_addresses=["127.0.0.1/8"],
+    ipv6_addresses=["::1/128"],
+    is_usable_for_mdns=False,
+)
+
 MOCK_INTERFACES = [
     InterfaceInfo(
         name="eth0",
@@ -153,6 +167,8 @@ class NetworkInterfaceService:
 
     async def list_interfaces(self, *, include_loopback: bool = False) -> list[InterfaceInfo]:
         if self.mock_system:
+            if include_loopback:
+                return [MOCK_LOOPBACK_INTERFACE, *MOCK_INTERFACES]
             return list(MOCK_INTERFACES)
 
         try:

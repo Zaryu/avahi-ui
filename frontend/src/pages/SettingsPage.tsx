@@ -1,12 +1,22 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Download, Key, Save, Trash2, UserPlus } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Key,
+  Network,
+  Save,
+  Terminal,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
 import { api } from "../api/client";
 import type { RetentionSettings, UserRole } from "../api/types";
 import { formatBytes, formatDateTime } from "../components/Badges";
 import { useAuth } from "../hooks/useAuth";
 
-type SettingsTab = "users" | "oidc" | "retention" | "audit";
+type SettingsTab = "users" | "web-ui" | "oidc" | "retention" | "audit";
 
 export function SettingsPage() {
   const { isAdmin, user: currentUser } = useAuth();
@@ -45,6 +55,12 @@ export function SettingsPage() {
     rule_dedup_window_seconds: 5,
   });
 
+  // Web UI interface binding state
+  const [webBindAll, setWebBindAll] = useState(true);
+  const [webInterfaces, setWebInterfaces] = useState<string[]>([]);
+  const [webAllowLoopback, setWebAllowLoopback] = useState(true);
+  const [webSaving, setWebSaving] = useState(false);
+
   const usersQ = useQuery({
     queryKey: ["users"],
     queryFn: api.listUsers,
@@ -54,6 +70,16 @@ export function SettingsPage() {
     queryKey: ["sessions"],
     queryFn: api.listSessions,
     enabled: tab === "users",
+  });
+  const webUiQ = useQuery({
+    queryKey: ["web-ui-settings"],
+    queryFn: api.getWebUiSettings,
+    enabled: isAdmin && tab === "web-ui",
+  });
+  const interfacesQ = useQuery({
+    queryKey: ["mdns-interfaces"],
+    queryFn: api.listInterfaces,
+    enabled: isAdmin && tab === "web-ui",
   });
   const oidcQ = useQuery({
     queryKey: ["oidc-settings"],
@@ -90,6 +116,13 @@ export function SettingsPage() {
       setRetDraft(retentionQ.data.retention);
     }
   }, [retentionQ.data]);
+
+  useEffect(() => {
+    if (!webUiQ.data) return;
+    setWebBindAll(webUiQ.data.bind_all);
+    setWebInterfaces(webUiQ.data.interfaces);
+    setWebAllowLoopback(webUiQ.data.allow_loopback);
+  }, [webUiQ.data]);
 
   if (!isAdmin) {
     return (
@@ -182,12 +215,65 @@ export function SettingsPage() {
     URL.revokeObjectURL(url);
   };
 
+  const toggleWebInterface = (ifaceName: string) => {
+    setWebInterfaces((prev) =>
+      prev.includes(ifaceName) ? prev.filter((item) => item !== ifaceName) : [...prev, ifaceName]
+    );
+  };
+
+  const handleSaveWebUi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setWebSaving(true);
+    try {
+      const res = await api.updateWebUiSettings({
+        bind_all: webBindAll,
+        interfaces: webBindAll ? [] : webInterfaces,
+        allow_loopback: webBindAll ? true : webAllowLoopback,
+      });
+      if (res.rebind_scheduled) {
+        setNotice("Web UI interface settings saved. Rebinding HTTP listeners now...");
+        window.setTimeout(() => {
+          void qc.invalidateQueries({ queryKey: ["web-ui-settings"] }).catch(() => {
+            // Rebinding closes the active listening socket briefly
+          });
+        }, 1200);
+      } else if (res.restart_required) {
+        setNotice(
+          "Web UI interface settings saved. Restart the avahi-ui service to apply the new interface bindings."
+        );
+        void qc.invalidateQueries({ queryKey: ["web-ui-settings"] });
+      } else {
+        setNotice("Web UI interface settings saved.");
+        void qc.invalidateQueries({ queryKey: ["web-ui-settings"] });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save Web UI interface settings");
+    } finally {
+      setWebSaving(false);
+    }
+  };
+
+  const detectedNonLoopback = (interfacesQ.data || []).filter(
+    (i) => !i.is_loopback && i.name !== "lo"
+  );
+  const missingSelected = webInterfaces.filter(
+    (name) => !detectedNonLoopback.some((iface) => iface.name === name)
+  );
+  const currentReqIface = webUiQ.data?.current_request_interface || null;
+  const willDisconnectCurrent =
+    !webBindAll &&
+    currentReqIface !== null &&
+    (currentReqIface === "lo" ? !webAllowLoopback : !webInterfaces.includes(currentReqIface));
+  const hasValidWebSelection = webBindAll || webInterfaces.length > 0 || webAllowLoopback;
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Settings & Administration</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Manage local users, OIDC single sign-on, history retention, and audit logs
+          Manage local users, Web UI network binding, OIDC single sign-on, retention, and audit logs
         </p>
       </div>
 
@@ -195,6 +281,7 @@ export function SettingsPage() {
         {(
           [
             { id: "users", label: "Users & Sessions" },
+            { id: "web-ui", label: "Web UI Access" },
             { id: "oidc", label: "OIDC SSO" },
             { id: "retention", label: "Retention & Backup" },
             { id: "audit", label: "Audit Log" },
@@ -402,7 +489,278 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 2: OIDC SSO */}
+      {/* TAB 2: WEB UI ACCESS */}
+      {tab === "web-ui" && (
+        <div className="max-w-3xl space-y-5">
+          {/* Active Listener Status */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <Network className="h-4 w-4 text-sky-500 shrink-0" />
+                Active Web UI Listeners
+              </h3>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                  webUiQ.data?.bind_all ?? true
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                    : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                }`}
+              >
+                {webUiQ.data?.bind_all ?? true ? "All Interfaces (*)" : "Restricted"}
+              </span>
+            </div>
+
+            <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
+              <div>
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Listening sockets (port {webUiQ.data?.port ?? 8080}):
+                </span>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {(webUiQ.data?.active_bindings || []).map((binding) => (
+                    <code
+                      key={binding}
+                      className="rounded bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2 py-0.5 font-mono text-[11px] break-all"
+                    >
+                      {binding}
+                    </code>
+                  ))}
+                  {(webUiQ.data?.active_bindings || []).length === 0 && <span>Loading...</span>}
+                </div>
+              </div>
+
+              {webUiQ.data?.current_request_ip && (
+                <div>
+                  Current browser connection:{" "}
+                  <code className="font-mono text-sky-600 dark:text-sky-400 break-all">
+                    {webUiQ.data.current_request_interface
+                      ? `${webUiQ.data.current_request_interface} (${webUiQ.data.current_request_ip})`
+                      : webUiQ.data.current_request_ip}
+                  </code>
+                </div>
+              )}
+            </div>
+
+            {(webUiQ.data?.warnings || []).length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                {(webUiQ.data?.warnings || []).map((w, idx) => (
+                  <div key={idx}>{w}</div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Interface Binding Configuration */}
+          <form
+            onSubmit={(e) => void handleSaveWebUi(e)}
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-5"
+          >
+            <div>
+              <h3 className="text-base font-semibold">
+                Web UI & API Network Interface Binding
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Restrict which network interface(s) accept HTTP connections to Avahi-UI. Enforced at
+                the Linux socket layer via <code className="font-mono">SO_BINDTODEVICE</code> so
+                management access is not exposed on untrusted VLANs (such as IoT or Guest).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setWebBindAll(true)}
+                className={`text-left rounded-xl border p-3.5 transition-colors ${
+                  webBindAll
+                    ? "border-sky-500 bg-sky-500/10"
+                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                }`}
+              >
+                <div className="text-sm font-semibold">All Interfaces (*)</div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Accept Web UI connections on every interface in the container
+                  {webUiQ.data?.env_host &&
+                  !["", "0.0.0.0", "::"].includes(webUiQ.data.env_host)
+                    ? ` (scoped by AVAHI_UI_HOST=${webUiQ.data.env_host})`
+                    : "."}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWebBindAll(false)}
+                className={`text-left rounded-xl border p-3.5 transition-colors ${
+                  !webBindAll
+                    ? "border-sky-500 bg-sky-500/10"
+                    : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                }`}
+              >
+                <div className="text-sm font-semibold">Specific Interface(s) Only</div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Bind HTTP sockets only to selected trusted management/LAN interface(s).
+                </div>
+              </button>
+            </div>
+
+            {!webBindAll && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Select Allowed Interface(s)
+                  </div>
+
+                  {detectedNonLoopback.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-3 text-xs text-slate-400">
+                      No non-loopback network interfaces detected.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {detectedNonLoopback.map((iface) => {
+                        const checked = webInterfaces.includes(iface.name);
+                        const isCurrent = iface.name === currentReqIface;
+                        const ips = [...iface.ipv4_addresses, ...iface.ipv6_addresses].join(", ");
+                        return (
+                          <label
+                            key={iface.name}
+                            className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 cursor-pointer transition-colors ${
+                              checked
+                                ? "border-sky-500/70 bg-sky-500/5"
+                                : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleWebInterface(iface.name)}
+                                className="mt-0.5 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-semibold">
+                                  <span>{iface.name}</span>
+                                  {iface.vlan_id != null && (
+                                    <span className="rounded bg-sky-500/15 text-sky-500 px-1.5 py-0.5 text-[10px]">
+                                      VLAN {iface.vlan_id}
+                                    </span>
+                                  )}
+                                  {isCurrent && (
+                                    <span className="rounded bg-emerald-500/15 text-emerald-500 px-1.5 py-0.5 text-[10px] font-sans font-medium">
+                                      Current connection
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-400 break-all mt-0.5">
+                                  {ips || "No IP address assigned"}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono text-[11px] ${
+                                iface.operstate.toUpperCase() === "UP"
+                                  ? "text-emerald-500"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              {iface.operstate}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {missingSelected.map((missing) => (
+                    <label
+                      key={`missing-${missing}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={true}
+                          onChange={() => toggleWebInterface(missing)}
+                        />
+                        <span className="font-mono text-xs font-semibold">{missing}</span>
+                        <span className="text-xs text-amber-500">(not currently detected)</span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+
+                <label className="flex items-start gap-2.5 text-sm cursor-pointer rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                  <input
+                    type="checkbox"
+                    checked={webAllowLoopback}
+                    onChange={(e) => setWebAllowLoopback(e.target.checked)}
+                    className="mt-1 shrink-0"
+                  />
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-medium text-slate-800 dark:text-slate-200">
+                      Also allow localhost / loopback (lo — 127.0.0.1 &amp; ::1)
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400">
+                      Keeps local health checks, <code className="font-mono">curl</code>, and local
+                      reverse proxies working without exposing the Web UI on other VLANs.
+                    </div>
+                  </div>
+                </label>
+
+                {!hasValidWebSelection && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+                    Select at least one interface, enable loopback, or switch to All Interfaces.
+                  </div>
+                )}
+
+                {willDisconnectCurrent && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold">
+                        Lockout Warning: You are currently connected via{" "}
+                        <span className="font-mono">{currentReqIface}</span>
+                      </div>
+                      <p>
+                        Saving this setting will stop listening on{" "}
+                        <span className="font-mono">{currentReqIface}</span> and immediately drop
+                        your current browser session. To recover from the LXC console, run{" "}
+                        <code className="font-mono break-all">
+                          avahi-ui-ctl reset-web-interface &amp;&amp; systemctl restart avahi-ui
+                        </code>
+                        .
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={webSaving || !hasValidWebSelection}
+              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              <Save className="h-4 w-4" />
+              {webSaving ? "Applying..." : "Save & Apply Interface Binding"}
+            </button>
+          </form>
+
+          {/* CLI Recovery Note */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Terminal className="h-3.5 w-3.5 text-sky-500" />
+              Console Recovery Command
+            </div>
+            <p>
+              If you ever lock yourself out of the Web UI, restore access to all interfaces inside
+              your Proxmox LXC shell:
+            </p>
+            <code className="block rounded bg-slate-100 dark:bg-slate-950 px-3 py-2 font-mono text-[11px] text-slate-800 dark:text-slate-200 overflow-x-auto break-all">
+              avahi-ui-ctl reset-web-interface &amp;&amp; systemctl restart avahi-ui
+            </code>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: OIDC SSO */}
       {tab === "oidc" && (
         <form
           onSubmit={(e) => void handleSaveOidc(e)}
