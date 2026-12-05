@@ -7,8 +7,12 @@ set -euo pipefail
 PORT="8080"
 WITH_CADDY=0
 DOMAIN="avahi-ui.local"
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-DEFAULT_SOURCE=$(cd "$SCRIPT_DIR/../.." && pwd)
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  DEFAULT_SOURCE=$(cd "$SCRIPT_DIR/../.." && pwd)
+else
+  DEFAULT_SOURCE=""
+fi
 SOURCE_DIR="$DEFAULT_SOURCE"
 REPO_URL=""
 INSTALL_DIR="/opt/avahi-ui"
@@ -92,6 +96,9 @@ chmod 775 /etc/avahi /etc/avahi/services
 [ -f /etc/avahi/hosts ] && chmod 664 /etc/avahi/hosts
 
 echo "[3/7] Syncing application source into $INSTALL_DIR..."
+if [ -z "$REPO_URL" ] && { [ -z "$SOURCE_DIR" ] || [ ! -f "$SOURCE_DIR/backend/app/main.py" ]; }; then
+  REPO_URL="https://github.com/Zaryu/avahi-ui.git"
+fi
 if [ -n "$REPO_URL" ]; then
   if [ -d "$INSTALL_DIR/.git" ]; then
     git -C "$INSTALL_DIR" pull --ff-only

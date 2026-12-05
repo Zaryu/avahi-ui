@@ -4,6 +4,37 @@ A web management console and cross-VLAN **mDNS Policy Reflector** for **Avahi** 
 
 ---
 
+## Proxmox VE LXC Setup (One-Liner)
+
+### Option A: Create a New Debian 13 LXC from Proxmox VE Host Shell
+
+Run this directly in the **Proxmox VE host shell** to create an unprivileged Debian 13 (Trixie) LXC container and install Avahi-UI automatically:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
+```
+
+### Option B: Install Inside an Existing Debian 13 LXC Container
+
+Run this inside a **Debian 13 (Trixie) LXC container** as `root` (or with `sudo`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/deploy/proxmox/install-lxc.sh | sudo bash -s -- --repo https://github.com/Zaryu/avahi-ui.git
+```
+
+Optional flags: append `--with-caddy --domain avahi-ui.local` for automatic HTTPS, or `--port 8080` to customize the listen port.
+
+### First-Time Setup & Multi-VLAN Notes
+
+- **Web UI**: Open `http://<lxc-ip>:8080/setup` after installation.
+- **Bootstrap token**: Retrieve the one-time setup token inside the LXC with `cat /etc/avahi-ui/bootstrap.token`.
+- **Multi-VLAN reflection**: Attach additional VLAN network interfaces (`net1`, `net2`, ...) to the container in the Proxmox VE Web UI (**Network -> Add**).
+- **Updates**: Run `update` inside the LXC (when created via Option A) or re-run the Option B one-liner.
+
+See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) for manual Proxmox VE container creation, multi-VLAN bridges, firewall rules, Caddy HTTPS setup, and OIDC configuration.
+
+---
+
 ## Key Features
 
 - **mDNS & Avahi Management**:
@@ -24,30 +55,6 @@ A web management console and cross-VLAN **mDNS Policy Reflector** for **Avahi** 
   - Local **Argon2id** password auth with token-gated first-run `/setup`, sliding-window rate limiting, revocable sessions, and CSRF protection.
   - **OIDC SSO** (Authorization Code + PKCE `S256`, discovery check, JWKS verification, encrypted `client_secret` at rest, group-to-role RBAC).
   - Multi-layer secret protection (`gitleaks`, `detect-secrets`, pre-commit/pre-push hooks, CI scanners, runtime log redaction).
-
----
-
-## Proxmox VE Debian 13 LXC Quickstart
-
-### Option A: Proxmox Community-Scripts Style One-Liner (Proxmox VE Host Shell)
-
-Run directly in the **Proxmox VE host shell** to create an unprivileged Debian 13 LXC and install Avahi-UI automatically:
-
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/Zaryu/avahi-ui/main/ct/avahi-ui.sh)"
-```
-
-Once created, attach additional VLAN interfaces (`net1`, `net2`, …) to the container in the Proxmox Web UI and run `update` inside the LXC whenever you want to pull updates.
-
-### Option B: Inside an Existing Debian 13 LXC Container
-
-```bash
-git clone https://github.com/Zaryu/avahi-ui.git
-cd avahi-ui
-sudo ./deploy/proxmox/install-lxc.sh
-```
-
-See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) for Proxmox VE container creation, multi-VLAN bridges, firewall rules, Caddy HTTPS setup, and OIDC configuration.
 
 ---
 
