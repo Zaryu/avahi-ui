@@ -13,6 +13,36 @@ function getIfaceLabel(ifaceName: string, interfaces: InterfaceInfo[]): string {
   return ifaceName;
 }
 
+function countDistinctLinks(
+  sources: string[],
+  targets: string[],
+  bidirectional: boolean
+): number {
+  const pairs = new Set<string>();
+  for (const s of sources) {
+    for (const t of targets) {
+      if (s && t && s !== t) {
+        pairs.add(`${s}->${t}`);
+        if (bidirectional) {
+          pairs.add(`${t}->${s}`);
+        }
+      }
+    }
+  }
+  return pairs.size;
+}
+
+function isMeshRepeater(rep: InterfaceRepeater): boolean {
+  if (!rep.bidirectional || rep.source_interfaces.length < 2) {
+    return false;
+  }
+  if (rep.source_interfaces.length !== rep.target_interfaces.length) {
+    return false;
+  }
+  const srcSet = new Set(rep.source_interfaces);
+  return rep.target_interfaces.every((t) => srcSet.has(t));
+}
+
 export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] }) {
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
@@ -26,19 +56,16 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [sourceIface, setSourceIface] = useState("");
-  const [targetIface, setTargetIface] = useState("");
+  const [sourceInterfaces, setSourceInterfaces] = useState<string[]>([]);
+  const [targetInterfaces, setTargetInterfaces] = useState<string[]>([]);
+  const [customIface, setCustomIface] = useState("");
   const [bidirectional, setBidirectional] = useState(true);
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const usableIfaces = interfaces.filter((i) => !i.is_loopback);
   const ifaceOptions = Array.from(
-    new Set([
-      ...usableIfaces.map((i) => i.name),
-      ...(sourceIface ? [sourceIface] : []),
-      ...(targetIface ? [targetIface] : []),
-    ])
+    new Set([...usableIfaces.map((i) => i.name), ...sourceInterfaces, ...targetInterfaces])
   );
 
   const invalidateAll = () => {
@@ -56,6 +83,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
       invalidateAll();
       setFormOpen(false);
       setEditingId(null);
+      setCustomIface("");
       setError(null);
     },
     onError: (err: Error) => setError(err.message),
@@ -66,8 +94,8 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
       api.updateRepeater(rep.id, {
         name: rep.name,
         description: rep.description,
-        source_interface: rep.source_interface,
-        target_interface: rep.target_interface,
+        source_interfaces: rep.source_interfaces,
+        target_interfaces: rep.target_interfaces,
         bidirectional: rep.bidirectional,
         enabled: !rep.enabled,
       }),
@@ -82,11 +110,12 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
   });
 
   const openCreateForm = () => {
-    const first = usableIfaces[0]?.name || "eth0";
-    const second = usableIfaces[1]?.name || (first === "eth0" ? "eth1" : "eth0");
+    const first = usableIfaces[0]?.name;
+    const second = usableIfaces[1]?.name;
     setEditingId(null);
-    setSourceIface(first);
-    setTargetIface(second);
+    setSourceInterfaces(first ? [first] : []);
+    setTargetInterfaces(second ? [second] : []);
+    setCustomIface("");
     setBidirectional(true);
     setEnabled(true);
     setName("");
@@ -99,25 +128,51 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
     setEditingId(rep.id);
     setName(rep.name);
     setDescription(rep.description);
-    setSourceIface(rep.source_interface);
-    setTargetIface(rep.target_interface);
+    setSourceInterfaces([...rep.source_interfaces]);
+    setTargetInterfaces([...rep.target_interfaces]);
+    setCustomIface("");
     setBidirectional(rep.bidirectional);
     setEnabled(rep.enabled);
     setError(null);
     setFormOpen(true);
   };
 
+  const toggleInterface = (
+    current: string[],
+    setter: (next: string[]) => void,
+    iface: string
+  ) => {
+    if (current.includes(iface)) {
+      setter(current.filter((item) => item !== iface));
+    } else {
+      setter([...current, iface]);
+    }
+  };
+
+  const addCustomTo = (current: string[], setter: (next: string[]) => void) => {
+    const trimmed = customIface.trim();
+    if (!trimmed) return;
+    if (!current.includes(trimmed)) {
+      setter([...current, trimmed]);
+    }
+    setCustomIface("");
+  };
+
+  const effectiveLinksCount = countDistinctLinks(
+    sourceInterfaces,
+    targetInterfaces,
+    bidirectional
+  );
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const src = sourceIface.trim();
-    const dst = targetIface.trim();
-    if (!src || !dst) {
-      setError("Both source and target interfaces are required.");
+    if (sourceInterfaces.length === 0 || targetInterfaces.length === 0) {
+      setError("Select at least one source interface and one target interface.");
       return;
     }
-    if (src === dst) {
-      setError("Source and target interfaces must be different.");
+    if (effectiveLinksCount === 0) {
+      setError("Repeater must link at least two distinct interfaces.");
       return;
     }
     saveMut.mutate({
@@ -125,8 +180,8 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
       payload: {
         name: name.trim(),
         description: description.trim(),
-        source_interface: src,
-        target_interface: dst,
+        source_interfaces: sourceInterfaces,
+        target_interfaces: targetInterfaces,
         bidirectional,
         enabled,
       },
@@ -154,8 +209,10 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
             )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Avahi and the Policy Reflector do not repeat mDNS traffic by default. Add interface pairs
-            manually to bridge mDNS between specific interfaces or VLANs.
+            Avahi and the Policy Reflector do not repeat mDNS traffic by default. Add interface
+            repeaters manually (supports multi-interface groups like{" "}
+            <span className="font-mono">og, eg, ug ↔ og, eg, ug</span> or{" "}
+            <span className="font-mono">og, eg, ug → iot</span>).
           </p>
         </div>
 
@@ -192,22 +249,42 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
                 rep.enabled ? "" : "opacity-55"
               }`}
             >
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-sm">{rep.name}</span>
-                  <span className="inline-flex items-center gap-1.5 rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-xs">
-                    <span>{getIfaceLabel(rep.source_interface, interfaces)}</span>
-                    {rep.bidirectional ? (
-                      <ArrowLeftRight className="h-3.5 w-3.5 text-sky-500" />
-                    ) : (
-                      <ArrowRight className="h-3.5 w-3.5 text-sky-500" />
-                    )}
-                    <span>{getIfaceLabel(rep.target_interface, interfaces)}</span>
-                  </span>
                   <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-                    {rep.bidirectional ? "Bidirectional" : "One-way"}
+                    {isMeshRepeater(rep)
+                      ? "Bidirectional (Mesh)"
+                      : rep.bidirectional
+                        ? "Bidirectional"
+                        : "Directional"}
                   </span>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
+                  {rep.source_interfaces.map((iface) => (
+                    <span
+                      key={`row-${rep.id}-s-${iface}`}
+                      className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5"
+                    >
+                      {getIfaceLabel(iface, interfaces)}
+                    </span>
+                  ))}
+                  {rep.bidirectional ? (
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-sky-500 mx-0.5 shrink-0" />
+                  ) : (
+                    <ArrowRight className="h-3.5 w-3.5 text-sky-500 mx-0.5 shrink-0" />
+                  )}
+                  {rep.target_interfaces.map((iface) => (
+                    <span
+                      key={`row-${rep.id}-t-${iface}`}
+                      className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5"
+                    >
+                      {getIfaceLabel(iface, interfaces)}
+                    </span>
+                  ))}
+                </div>
+
                 {rep.description && (
                   <div className="text-xs text-slate-500 dark:text-slate-400">{rep.description}</div>
                 )}
@@ -252,7 +329,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
       {formOpen && isAdmin && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-lg border border-sky-500/30 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3"
+          className="rounded-lg border border-sky-500/30 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-4"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">
@@ -270,77 +347,176 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div>
-              <label className="block font-medium mb-1">Source Interface</label>
-              {ifaceOptions.length > 0 ? (
-                <select
-                  value={sourceIface}
-                  onChange={(e) => setSourceIface(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-sm"
-                >
-                  {ifaceOptions.map((n) => (
-                    <option key={`src-${n}`} value={n}>
-                      {getIfaceLabel(n, interfaces)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  required
-                  value={sourceIface}
-                  onChange={(e) => setSourceIface(e.target.value)}
-                  placeholder="eth0"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-sm"
-                />
-              )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-medium">Source Interfaces</label>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSourceInterfaces(ifaceOptions)}
+                    className="text-sky-600 dark:text-sky-400 hover:underline"
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSourceInterfaces([])}
+                    className="text-slate-500 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ifaceOptions.length === 0 ? (
+                  <span className="text-slate-400">
+                    No interfaces detected yet — add one below.
+                  </span>
+                ) : (
+                  ifaceOptions.map((iface) => (
+                    <button
+                      key={`src-pill-${iface}`}
+                      type="button"
+                      onClick={() =>
+                        toggleInterface(sourceInterfaces, setSourceInterfaces, iface)
+                      }
+                      className={`rounded-md px-2.5 py-1 text-xs font-mono border transition-colors ${
+                        sourceInterfaces.includes(iface)
+                          ? "bg-sky-600 text-white border-sky-600"
+                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300"
+                      }`}
+                    >
+                      {getIfaceLabel(iface, interfaces)}
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
 
-            <div>
-              <label className="block font-medium mb-1">Target Interface</label>
-              {ifaceOptions.length > 0 ? (
-                <select
-                  value={targetIface}
-                  onChange={(e) => setTargetIface(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-sm"
-                >
-                  {ifaceOptions.map((n) => (
-                    <option key={`dst-${n}`} value={n}>
-                      {getIfaceLabel(n, interfaces)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  required
-                  value={targetIface}
-                  onChange={(e) => setTargetIface(e.target.value)}
-                  placeholder="eth1"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-sm"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="block font-medium mb-1">Direction</label>
-              <select
-                value={bidirectional ? "bidirectional" : "one_way"}
-                onChange={(e) => setBidirectional(e.target.value === "bidirectional")}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
-              >
-                <option value="bidirectional">↔ Bidirectional (queries &amp; replies both ways)</option>
-                <option value="one_way">→ One-way (source to target only)</option>
-              </select>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-medium">Target Interfaces</label>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetInterfaces([...sourceInterfaces]);
+                      setBidirectional(true);
+                    }}
+                    className="text-sky-600 dark:text-sky-400 hover:underline"
+                  >
+                    Same as Source (Mesh)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetInterfaces(ifaceOptions)}
+                    className="text-sky-600 dark:text-sky-400 hover:underline"
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetInterfaces([])}
+                    className="text-slate-500 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ifaceOptions.length === 0 ? (
+                  <span className="text-slate-400">
+                    No interfaces detected yet — add one below.
+                  </span>
+                ) : (
+                  ifaceOptions.map((iface) => (
+                    <button
+                      key={`dst-pill-${iface}`}
+                      type="button"
+                      onClick={() =>
+                        toggleInterface(targetInterfaces, setTargetInterfaces, iface)
+                      }
+                      className={`rounded-md px-2.5 py-1 text-xs font-mono border transition-colors ${
+                        targetInterfaces.includes(iface)
+                          ? "bg-sky-600 text-white border-sky-600"
+                          : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300"
+                      }`}
+                    >
+                      {getIfaceLabel(iface, interfaces)}
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              value={customIface}
+              onChange={(e) => setCustomIface(e.target.value)}
+              placeholder="Custom interface (e.g. og, eg, ug, eth3)"
+              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => addCustomTo(sourceInterfaces, setSourceInterfaces)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
+            >
+              + Add to Source
+            </button>
+            <button
+              type="button"
+              onClick={() => addCustomTo(targetInterfaces, setTargetInterfaces)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-sky-500"
+            >
+              + Add to Target
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="font-mono">
+              <span className="text-slate-700 dark:text-slate-200">
+                {sourceInterfaces.length ? sourceInterfaces.join(", ") : "(select source)"}
+              </span>
+              <span className="mx-2 text-sky-500">{bidirectional ? "↔" : "→"}</span>
+              <span className="text-slate-700 dark:text-slate-200">
+                {targetInterfaces.length ? targetInterfaces.join(", ") : "(select target)"}
+              </span>
+            </div>
+            <span
+              className={
+                effectiveLinksCount > 0
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-amber-600 dark:text-amber-400"
+              }
+            >
+              {effectiveLinksCount > 0
+                ? `${effectiveLinksCount} cross-interface path(s)`
+                : "Needs at least 2 distinct interfaces"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="block font-medium mb-1">Direction</label>
+              <select
+                value={bidirectional ? "bidirectional" : "directional"}
+                onChange={(e) => setBidirectional(e.target.value === "bidirectional")}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
+              >
+                <option value="bidirectional">↔ Bidirectional (both ways / mesh)</option>
+                <option value="directional">→ Directional (source to target only)</option>
+              </select>
+            </div>
             <div>
               <label className="block font-medium mb-1">Name (optional)</label>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={`${sourceIface || "eth0"} ${bidirectional ? "↔" : "→"} ${targetIface || "eth1"}`}
+                placeholder={`${sourceInterfaces.join(", ") || "og, eg, ug"} ${
+                  bidirectional ? "↔" : "→"
+                } ${targetInterfaces.join(", ") || "iot"}`}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
               />
             </div>
@@ -349,7 +525,7 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
               <input
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Bridge IoT VLAN to Main LAN"
+                placeholder="Bridge LAN floors or IoT VLAN"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
               />
             </div>

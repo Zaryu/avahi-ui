@@ -157,6 +157,22 @@ async def record_rule_history_coalesced(
     return entry
 
 
+def expand_repeater_pairs(
+    source_interfaces: list[str],
+    target_interfaces: list[str],
+    bidirectional: bool,
+) -> set[tuple[str, str]]:
+    """Expand source/target interface lists into distinct directed forwarding pairs."""
+    pairs: set[tuple[str, str]] = set()
+    for src in source_interfaces:
+        for dst in target_interfaces:
+            if src and dst and src != dst:
+                pairs.add((src, dst))
+                if bidirectional:
+                    pairs.add((dst, src))
+    return pairs
+
+
 def resolve_repeater_targets(
     repeaters: list[InterfaceRepeater],
     src_iface: str,
@@ -167,10 +183,12 @@ def resolve_repeater_targets(
     for rep in repeaters:
         if not rep.enabled:
             continue
-        if rep.source_interface == src_iface:
-            allowed.add(rep.target_interface)
-        if rep.bidirectional and rep.target_interface == src_iface:
-            allowed.add(rep.source_interface)
+        srcs = list(rep.source_interfaces_json or [])
+        dsts = list(rep.target_interfaces_json or [])
+        if src_iface in srcs:
+            allowed.update(dsts)
+        if rep.bidirectional and src_iface in dsts:
+            allowed.update(srcs)
     allowed.discard(src_iface)
     return [iface for iface in active_interfaces if iface in allowed]
 
@@ -186,25 +204,29 @@ def find_matching_repeater(
     for rep in repeaters:
         if not rep.enabled:
             continue
-        if rep.source_interface == src_iface and rep.target_interface == dst_iface:
+        srcs = list(rep.source_interfaces_json or [])
+        dsts = list(rep.target_interfaces_json or [])
+        if src_iface in srcs and dst_iface in dsts:
             return rep
-        if (
-            rep.bidirectional
-            and rep.target_interface == src_iface
-            and rep.source_interface == dst_iface
-        ):
+        if rep.bidirectional and src_iface in dsts and dst_iface in srcs:
             return rep
     return None
 
 
 def collect_repeater_interfaces(repeaters: list[InterfaceRepeater]) -> list[str]:
-    """Return sorted unique interfaces referenced by enabled repeaters."""
+    """Return sorted unique interfaces participating in enabled repeater links."""
     ifaces: set[str] = set()
     for rep in repeaters:
         if not rep.enabled:
             continue
-        ifaces.add(rep.source_interface)
-        ifaces.add(rep.target_interface)
+        pairs = expand_repeater_pairs(
+            list(rep.source_interfaces_json or []),
+            list(rep.target_interfaces_json or []),
+            rep.bidirectional,
+        )
+        for src, dst in pairs:
+            ifaces.add(src)
+            ifaces.add(dst)
     return sorted(ifaces)
 
 

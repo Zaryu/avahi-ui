@@ -206,13 +206,28 @@ async def test_no_repeating_by_default_and_repeater_crud(
     assert sim_missing.json()["repeater_configured"] is False
     assert sim_missing.json()["final_action"] == "blocked"
 
-    # Reject identical source/target interface
+    # Reject identical single source/target interface and empty lists
     same_resp = await ac.post(
         "/api/v1/repeaters",
         headers={"X-CSRF-Token": csrf},
-        json={"source_interface": "eth1", "target_interface": "eth1", "bidirectional": True},
+        json={
+            "source_interfaces": ["eth1"],
+            "target_interfaces": ["eth1"],
+            "bidirectional": True,
+        },
     )
     assert same_resp.status_code == 422
+
+    empty_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": [],
+            "target_interfaces": ["eth0"],
+            "bidirectional": True,
+        },
+    )
+    assert empty_resp.status_code == 422
 
     # Native Avahi mode remains enable-reflector=no when 0 repeaters are configured
     native_empty = await ac.put(
@@ -240,8 +255,8 @@ async def test_no_repeating_by_default_and_repeater_crud(
         headers={"X-CSRF-Token": csrf},
         json={
             "name": "IoT to LAN one-way",
-            "source_interface": "eth1",
-            "target_interface": "eth0",
+            "source_interfaces": ["eth1"],
+            "target_interfaces": ["eth0"],
             "bidirectional": False,
             "enabled": True,
         },
@@ -249,21 +264,17 @@ async def test_no_repeating_by_default_and_repeater_crud(
     assert rep_resp.status_code == 201
     rep_id = rep_resp.json()["id"]
 
-    # Duplicate exact pair rejected with 409
+    # Duplicate exact link set rejected with 409
     dup_resp = await ac.post(
         "/api/v1/repeaters",
         headers={"X-CSRF-Token": csrf},
-        json={"source_interface": "eth1", "target_interface": "eth0", "bidirectional": False},
+        json={
+            "source_interfaces": ["eth1"],
+            "target_interfaces": ["eth0"],
+            "bidirectional": False,
+        },
     )
     assert dup_resp.status_code == 409
-
-    # Conflict if reverse pair tries to be bidirectional
-    conflict_resp = await ac.post(
-        "/api/v1/repeaters",
-        headers={"X-CSRF-Token": csrf},
-        json={"source_interface": "eth0", "target_interface": "eth1", "bidirectional": True},
-    )
-    assert conflict_resp.status_code == 409
 
     # Forward direction eth1 -> eth0 works (and never touches unconfigured eth2)
     fwd_oneway = await reflector.process_packet(
@@ -284,13 +295,25 @@ async def test_no_repeating_by_default_and_repeater_crud(
         headers={"X-CSRF-Token": csrf},
         json={
             "name": "IoT <-> LAN",
-            "source_interface": "eth1",
-            "target_interface": "eth0",
+            "source_interfaces": ["eth1"],
+            "target_interfaces": ["eth0"],
             "bidirectional": True,
             "enabled": True,
         },
     )
     assert upd_resp.status_code == 200
+
+    # Duplicate bidirectional link in reversed order rejected with 409
+    rev_dup_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["eth0"],
+            "target_interfaces": ["eth1"],
+            "bidirectional": True,
+        },
+    )
+    assert rev_dup_resp.status_code == 409
 
     sim_ok = await ac.post(
         "/api/v1/rules/simulate",
@@ -317,8 +340,8 @@ async def test_no_repeating_by_default_and_repeater_crud(
         headers={"X-CSRF-Token": csrf},
         json={
             "name": "IoT <-> LAN",
-            "source_interface": "eth1",
-            "target_interface": "eth0",
+            "source_interfaces": ["eth1"],
+            "target_interfaces": ["eth0"],
             "bidirectional": True,
             "enabled": False,
         },
@@ -335,6 +358,108 @@ async def test_no_repeating_by_default_and_repeater_crud(
     assert (await ac.get("/api/v1/repeaters")).json() == []
 
 
+async def test_multi_interface_repeaters_mesh_and_directional(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    reflector = app_instance.state.reflector
+    all_ifaces = ["og", "eg", "ug", "iot"]
+
+    # 1. Mesh bidirectional repeater: og, eg, ug <-> og, eg, ug
+    mesh_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Floors Mesh",
+            "source_interfaces": ["og", "eg", "ug"],
+            "target_interfaces": ["og", "eg", "ug"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+    assert mesh_resp.status_code == 201
+    assert mesh_resp.json()["source_interfaces"] == ["og", "eg", "ug"]
+    assert mesh_resp.json()["target_interfaces"] == ["og", "eg", "ug"]
+
+    # Packet on og forwards only to eg and ug (no self-loop to og, no leak to iot)
+    res_og = await reflector.process_packet(
+        _build_ptr_query("_ipp._tcp.local."),
+        "og",
+        "10.0.1.10",
+        active_interfaces=all_ifaces,
+    )
+    assert sorted(res_og["forwarded"].keys()) == ["eg", "ug"]
+
+    # Packet on eg forwards only to og and ug
+    res_eg = await reflector.process_packet(
+        _build_ptr_query("_hap._tcp.local."),
+        "eg",
+        "10.0.2.10",
+        active_interfaces=all_ifaces,
+    )
+    assert sorted(res_eg["forwarded"].keys()) == ["og", "ug"]
+
+    # Replace with directional multi-source repeater: og, eg, ug -> iot
+    await ac.delete(f"/api/v1/repeaters/{mesh_resp.json()['id']}", headers={"X-CSRF-Token": csrf})
+    dir_resp = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og", "eg", "ug"],
+            "target_interfaces": ["iot"],
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+    assert dir_resp.status_code == 201
+    assert dir_resp.json()["name"] == "og, eg, ug → iot"
+
+    # Traffic from ug goes only to iot (not og/eg); traffic from iot does not go back
+    res_ug = await reflector.process_packet(
+        _build_ptr_query("_airplay._tcp.local."),
+        "ug",
+        "10.0.3.10",
+        active_interfaces=all_ifaces,
+    )
+    assert list(res_ug["forwarded"].keys()) == ["iot"]
+
+    res_iot = await reflector.process_packet(
+        _build_ptr_query("_googlecast._tcp.local."),
+        "iot",
+        "10.0.4.10",
+        active_interfaces=all_ifaces,
+    )
+    assert res_iot["forwarded"] == {}
+
+    sim_dir = await ac.post(
+        "/api/v1/rules/simulate",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "src_interface": "og",
+            "dst_interface": "iot",
+            "src_ip": "10.0.1.11",
+            "service_type": "_ipp._tcp",
+        },
+    )
+    assert sim_dir.status_code == 200
+    assert sim_dir.json()["repeater_configured"] is True
+
+    sim_rev = await ac.post(
+        "/api/v1/rules/simulate",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "src_interface": "iot",
+            "dst_interface": "og",
+            "src_ip": "10.0.4.11",
+            "service_type": "_ipp._tcp",
+        },
+    )
+    assert sim_rev.status_code == 200
+    assert sim_rev.json()["repeater_configured"] is False
+
+
 async def test_policy_reflector_packet_filtering_coalescing_and_loop_prevention(
     app_instance: Any,
     admin_client: tuple[AsyncClient, dict[str, Any]],
@@ -342,19 +467,18 @@ async def test_policy_reflector_packet_filtering_coalescing_and_loop_prevention(
     ac, auth = admin_client
     csrf = auth["csrf_token"]
 
-    # Configure explicit interface repeaters across eth0, eth1, eth2
-    for src_if, dst_if in (("eth1", "eth0"), ("eth1", "eth2"), ("eth2", "eth0")):
-        rep = await ac.post(
-            "/api/v1/repeaters",
-            headers={"X-CSRF-Token": csrf},
-            json={
-                "source_interface": src_if,
-                "target_interface": dst_if,
-                "bidirectional": True,
-                "enabled": True,
-            },
-        )
-        assert rep.status_code == 201
+    # Configure explicit interface repeaters across eth0, eth1, eth2 via a single mesh repeater
+    rep = await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["eth0", "eth1", "eth2"],
+            "target_interfaces": ["eth0", "eth1", "eth2"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+    assert rep.status_code == 201
 
     # Create directional allow rule for AirPlay eth1 -> eth0 and block default policy
     r1 = await ac.post(

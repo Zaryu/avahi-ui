@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class UserOut(BaseModel):
@@ -147,14 +147,20 @@ class FilterSettingsUpdateRequest(BaseModel):
 class RepeaterBase(BaseModel):
     name: str = Field(default="", max_length=128)
     description: str = Field(default="", max_length=500)
-    source_interface: str = Field(
-        min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]{1,32}$"
-    )
-    target_interface: str = Field(
-        min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]{1,32}$"
-    )
+    source_interfaces: list[str] = Field(default_factory=list)
+    target_interfaces: list[str] = Field(default_factory=list)
+    source_interface: str | None = Field(default=None, max_length=64)
+    target_interface: str | None = Field(default=None, max_length=64)
     bidirectional: bool = True
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _merge_legacy_single_fields(self) -> RepeaterBase:
+        if not self.source_interfaces and self.source_interface:
+            self.source_interfaces = [self.source_interface]
+        if not self.target_interfaces and self.target_interface:
+            self.target_interfaces = [self.target_interface]
+        return self
 
 
 class RepeaterCreateRequest(RepeaterBase):
@@ -166,13 +172,11 @@ class RepeaterUpdateRequest(RepeaterBase):
 
 
 class RepeaterOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: int
     name: str
     description: str
-    source_interface: str
-    target_interface: str
+    source_interfaces: list[str]
+    target_interfaces: list[str]
     bidirectional: bool
     enabled: bool
     created_at: datetime

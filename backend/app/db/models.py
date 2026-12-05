@@ -182,15 +182,12 @@ class FilterRule(Base):
 
 class InterfaceRepeater(Base):
     __tablename__ = "interface_repeaters"
-    __table_args__ = (
-        UniqueConstraint("source_interface", "target_interface", name="uq_repeater_src_dst"),
-    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    source_interface: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    target_interface: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source_interfaces_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    target_interfaces_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     bidirectional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

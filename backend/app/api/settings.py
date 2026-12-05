@@ -258,8 +258,8 @@ async def export_redacted_backup(
                 "id": rep.id,
                 "name": rep.name,
                 "description": rep.description,
-                "source_interface": rep.source_interface,
-                "target_interface": rep.target_interface,
+                "source_interfaces": list(rep.source_interfaces_json or []),
+                "target_interfaces": list(rep.target_interfaces_json or []),
                 "bidirectional": rep.bidirectional,
                 "enabled": rep.enabled,
             }

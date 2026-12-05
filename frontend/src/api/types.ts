@@ -278,8 +278,8 @@ export interface InterfaceRepeater {
   id: number;
   name: string;
   description: string;
-  source_interface: string;
-  target_interface: string;
+  source_interfaces: string[];
+  target_interfaces: string[];
   bidirectional: boolean;
   enabled: boolean;
   created_at: string;
@@ -289,8 +289,8 @@ export interface InterfaceRepeater {
 export interface RepeaterPayload {
   name: string;
   description: string;
-  source_interface: string;
-  target_interface: string;
+  source_interfaces: string[];
+  target_interfaces: string[];
   bidirectional: boolean;
   enabled: boolean;
 }

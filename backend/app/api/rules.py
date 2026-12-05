@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import ipaddress
+import re
 from datetime import datetime
 from typing import Any
 
@@ -43,6 +44,7 @@ from app.mdns_filter.engine import (
 from app.mdns_filter.reflector import (
     MdnsPolicyReflector,
     collect_repeater_interfaces,
+    expand_repeater_pairs,
     find_matching_repeater,
 )
 
@@ -153,44 +155,81 @@ async def _sync_native_filters_if_needed(request: Request, db: AsyncSession) -> 
     return list(preview["warnings"])
 
 
+_IFACE_RE = re.compile(r"^[a-zA-Z0-9_.:-]{1,32}$")
+
+
 def _repeater_to_out(rep: InterfaceRepeater) -> RepeaterOut:
-    return RepeaterOut.model_validate(rep)
+    return RepeaterOut(
+        id=rep.id,
+        name=rep.name,
+        description=rep.description,
+        source_interfaces=list(rep.source_interfaces_json or []),
+        target_interfaces=list(rep.target_interfaces_json or []),
+        bidirectional=rep.bidirectional,
+        enabled=rep.enabled,
+        created_at=rep.created_at,
+        updated_at=rep.updated_at,
+    )
 
 
-async def _validate_repeater_pair(
+def _clean_interface_list(raw_list: list[str], label: str) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw_list:
+        val = item.strip()
+        if not val:
+            continue
+        if not _IFACE_RE.match(val):
+            raise HTTPException(
+                status_code=422, detail=f"Invalid {label} interface name '{val}'."
+            )
+        if val not in seen:
+            seen.add(val)
+            cleaned.append(val)
+    return cleaned
+
+
+async def _normalize_and_validate_repeater(
     db: AsyncSession,
     *,
-    src_iface: str,
-    dst_iface: str,
+    source_interfaces: list[str],
+    target_interfaces: list[str],
     bidirectional: bool,
     exclude_id: int | None = None,
-) -> None:
-    if src_iface == dst_iface:
+) -> tuple[list[str], list[str]]:
+    clean_src = _clean_interface_list(source_interfaces, "source")
+    clean_dst = _clean_interface_list(target_interfaces, "target")
+    if not clean_src or not clean_dst:
         raise HTTPException(
-            status_code=422, detail="Source and target interfaces must be different."
+            status_code=422,
+            detail="Select at least one source interface and one target interface.",
         )
+
+    new_pairs = expand_repeater_pairs(clean_src, clean_dst, bidirectional)
+    if not new_pairs:
+        raise HTTPException(
+            status_code=422,
+            detail="Repeater must link at least two distinct interfaces.",
+        )
+
     stmt = select(InterfaceRepeater)
     if exclude_id is not None:
         stmt = stmt.where(InterfaceRepeater.id != exclude_id)
     existing = (await db.execute(stmt)).scalars().all()
     for rep in existing:
-        if rep.source_interface == src_iface and rep.target_interface == dst_iface:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A repeater for {src_iface} -> {dst_iface} already exists.",
-            )
-        if (
-            rep.source_interface == dst_iface
-            and rep.target_interface == src_iface
-            and (rep.bidirectional or bidirectional)
-        ):
+        existing_pairs = expand_repeater_pairs(
+            list(rep.source_interfaces_json or []),
+            list(rep.target_interfaces_json or []),
+            rep.bidirectional,
+        )
+        if existing_pairs == new_pairs:
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"Conflicts with existing repeater '{rep.name}' "
-                    f"({rep.source_interface} / {rep.target_interface})."
+                    f"Repeater '{rep.name}' already covers the exact same interface links."
                 ),
             )
+    return clean_src, clean_dst
 
 
 @router.get("/repeaters", response_model=list[RepeaterOut])
@@ -211,21 +250,20 @@ async def create_repeater(
     ctx: AuthContext = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> RepeaterOut:
-    src_iface = payload.source_interface.strip()
-    dst_iface = payload.target_interface.strip()
-    await _validate_repeater_pair(
+    src_ifaces, dst_ifaces = await _normalize_and_validate_repeater(
         db,
-        src_iface=src_iface,
-        dst_iface=dst_iface,
+        source_interfaces=payload.source_interfaces,
+        target_interfaces=payload.target_interfaces,
         bidirectional=payload.bidirectional,
     )
     arrow = "↔" if payload.bidirectional else "→"
-    name = payload.name.strip() or f"{src_iface} {arrow} {dst_iface}"
+    default_name = f"{', '.join(src_ifaces)} {arrow} {', '.join(dst_ifaces)}"[:128]
+    name = payload.name.strip() or default_name
     rep = InterfaceRepeater(
         name=name,
         description=payload.description.strip(),
-        source_interface=src_iface,
-        target_interface=dst_iface,
+        source_interfaces_json=src_ifaces,
+        target_interfaces_json=dst_ifaces,
         bidirectional=payload.bidirectional,
         enabled=payload.enabled,
     )
@@ -242,8 +280,8 @@ async def create_repeater(
         ip_address=get_client_ip(request, request.app.state.settings),
         details={
             "id": rep.id,
-            "source_interface": rep.source_interface,
-            "target_interface": rep.target_interface,
+            "source_interfaces": src_ifaces,
+            "target_interfaces": dst_ifaces,
             "bidirectional": rep.bidirectional,
             "enabled": rep.enabled,
         },
@@ -265,20 +303,19 @@ async def update_repeater(
     if rep is None:
         raise HTTPException(status_code=404, detail="Repeater not found.")
 
-    src_iface = payload.source_interface.strip()
-    dst_iface = payload.target_interface.strip()
-    await _validate_repeater_pair(
+    src_ifaces, dst_ifaces = await _normalize_and_validate_repeater(
         db,
-        src_iface=src_iface,
-        dst_iface=dst_iface,
+        source_interfaces=payload.source_interfaces,
+        target_interfaces=payload.target_interfaces,
         bidirectional=payload.bidirectional,
         exclude_id=repeater_id,
     )
     arrow = "↔" if payload.bidirectional else "→"
-    rep.name = payload.name.strip() or f"{src_iface} {arrow} {dst_iface}"
+    default_name = f"{', '.join(src_ifaces)} {arrow} {', '.join(dst_ifaces)}"[:128]
+    rep.name = payload.name.strip() or default_name
     rep.description = payload.description.strip()
-    rep.source_interface = src_iface
-    rep.target_interface = dst_iface
+    rep.source_interfaces_json = src_ifaces
+    rep.target_interfaces_json = dst_ifaces
     rep.bidirectional = payload.bidirectional
     rep.enabled = payload.enabled
 
@@ -294,8 +331,8 @@ async def update_repeater(
         ip_address=get_client_ip(request, request.app.state.settings),
         details={
             "id": rep.id,
-            "source_interface": rep.source_interface,
-            "target_interface": rep.target_interface,
+            "source_interfaces": src_ifaces,
+            "target_interfaces": dst_ifaces,
             "bidirectional": rep.bidirectional,
             "enabled": rep.enabled,
         },

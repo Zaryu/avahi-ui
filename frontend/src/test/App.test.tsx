@@ -128,17 +128,28 @@ describe("Avahi-UI Frontend Components", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders configured interface repeaters with VLAN badges", async () => {
+  it("renders configured multi-interface mesh and directional repeaters", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify([
           {
             id: 1,
-            name: "IoT <-> LAN",
-            description: "Bridge IoT printers",
-            source_interface: "eth1",
-            target_interface: "eth0",
+            name: "Floors Mesh",
+            description: "Bridge OG, EG, and UG",
+            source_interfaces: ["og", "eg", "ug"],
+            target_interfaces: ["og", "eg", "ug"],
             bidirectional: true,
+            enabled: true,
+            created_at: "2026-12-05T12:00:00Z",
+            updated_at: "2026-12-05T12:00:00Z",
+          },
+          {
+            id: 2,
+            name: "Floors -> IoT",
+            description: "Allow discovery of IoT subnet",
+            source_interfaces: ["og", "eg", "ug"],
+            target_interfaces: ["iot"],
+            bidirectional: false,
             enabled: true,
             created_at: "2026-12-05T12:00:00Z",
             updated_at: "2026-12-05T12:00:00Z",
@@ -158,7 +169,7 @@ describe("Avahi-UI Frontend Components", () => {
         <RepeaterManager
           interfaces={[
             {
-              name: "eth0",
+              name: "og",
               index: 2,
               operstate: "UP",
               mac: null,
@@ -166,12 +177,12 @@ describe("Avahi-UI Frontend Components", () => {
               multicast: true,
               is_loopback: false,
               vlan_id: 10,
-              ipv4_addresses: ["192.168.10.2/24"],
+              ipv4_addresses: ["10.0.1.2/24"],
               ipv6_addresses: [],
               is_usable_for_mdns: true,
             },
             {
-              name: "eth1",
+              name: "eg",
               index: 3,
               operstate: "UP",
               mac: null,
@@ -179,7 +190,33 @@ describe("Avahi-UI Frontend Components", () => {
               multicast: true,
               is_loopback: false,
               vlan_id: 20,
-              ipv4_addresses: ["192.168.20.2/24"],
+              ipv4_addresses: ["10.0.2.2/24"],
+              ipv6_addresses: [],
+              is_usable_for_mdns: true,
+            },
+            {
+              name: "ug",
+              index: 4,
+              operstate: "UP",
+              mac: null,
+              mtu: 1500,
+              multicast: true,
+              is_loopback: false,
+              vlan_id: 30,
+              ipv4_addresses: ["10.0.3.2/24"],
+              ipv6_addresses: [],
+              is_usable_for_mdns: true,
+            },
+            {
+              name: "iot",
+              index: 5,
+              operstate: "UP",
+              mac: null,
+              mtu: 1500,
+              multicast: true,
+              is_loopback: false,
+              vlan_id: 40,
+              ipv4_addresses: ["10.0.4.2/24"],
               ipv6_addresses: [],
               is_usable_for_mdns: true,
             },
@@ -188,9 +225,12 @@ describe("Avahi-UI Frontend Components", () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => expect(screen.getByText("1 active")).toBeInTheDocument());
-    expect(screen.getByText("IoT <-> LAN")).toBeInTheDocument();
-    expect(screen.getByText("eth1 (VLAN 20)")).toBeInTheDocument();
-    expect(screen.getByText("eth0 (VLAN 10)")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("2 active")).toBeInTheDocument());
+    expect(screen.getByText("Floors Mesh")).toBeInTheDocument();
+    expect(screen.getByText("Bidirectional (Mesh)")).toBeInTheDocument();
+    expect(screen.getByText("Floors -> IoT")).toBeInTheDocument();
+    expect(screen.getByText("Directional")).toBeInTheDocument();
+    expect(screen.getAllByText("og (VLAN 10)").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("iot (VLAN 40)")).toBeInTheDocument();
   });
 });
