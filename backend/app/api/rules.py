@@ -505,7 +505,9 @@ async def simulate_rule_evaluation(
     dst_iface = payload.dst_interface.strip()
 
     enabled_repeaters = await _get_enabled_repeaters(db)
-    matched_rep = find_matching_repeater(enabled_repeaters, src_iface, dst_iface)
+    matched_rep = find_matching_repeater(
+        enabled_repeaters, src_iface, dst_iface, packet_type=payload.packet_type
+    )
     if matched_rep is None:
         return {
             "filter_mode": filter_mode,

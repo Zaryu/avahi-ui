@@ -8,6 +8,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
   const [srcInterface, setSrcInterface] = useState(interfaces[1]?.name || "eth1");
   const [dstInterface, setDstInterface] = useState(interfaces[0]?.name || "eth0");
   const [srcIp, setSrcIp] = useState("192.168.20.40");
+  const [packetType, setPacketType] = useState<"query" | "response">("query");
   const [serviceType, setServiceType] = useState("_airplay._tcp");
   const [instanceName, setInstanceName] = useState("");
   const [hostname, setHostname] = useState("");
@@ -25,6 +26,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
         src_interface: srcInterface,
         dst_interface: dstInterface,
         src_ip: srcIp,
+        packet_type: packetType,
         service_type: serviceType || undefined,
         instance_name: instanceName || undefined,
         hostname: hostname || undefined,
@@ -47,7 +49,7 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
         </p>
       </div>
 
-      <form onSubmit={(e) => void handleRun(e)} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
+      <form onSubmit={(e) => void handleRun(e)} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3 items-end">
         <div>
           <label className="block text-xs font-medium mb-1">Source Iface</label>
           <input
@@ -63,6 +65,17 @@ export function RuleSimulator({ interfaces }: { interfaces: InterfaceInfo[] }) {
             onChange={(e) => setDstInterface(e.target.value)}
             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-sm font-mono"
           />
+        </div>
+        <div>
+          <label className="block text-xs font-medium mb-1">Packet</label>
+          <select
+            value={packetType}
+            onChange={(e) => setPacketType(e.target.value as "query" | "response")}
+            className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-sm font-mono"
+          >
+            <option value="query">QUERY</option>
+            <option value="response">RESPONSE</option>
+          </select>
         </div>
         <div>
           <label className="block text-xs font-medium mb-1">Source IP</label>

@@ -132,6 +132,7 @@ class RuleSimulateRequest(BaseModel):
     src_interface: str = Field(min_length=1, max_length=64)
     dst_interface: str = Field(min_length=1, max_length=64)
     src_ip: str = Field(min_length=1, max_length=64)
+    packet_type: Literal["query", "response"] = "query"
     service_type: str | None = None
     instance_name: str | None = None
     hostname: str | None = None

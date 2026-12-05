@@ -84,6 +84,8 @@ async def get_mdns_status(
             "status": reflector.socket_status,
             "active_repeaters_count": len(enabled_repeaters),
             "repeater_interfaces": repeater_ifaces,
+            "bound_v4_interfaces": reflector.bound_v4_interfaces,
+            "bound_v6_interfaces": reflector.bound_v6_interfaces,
         },
     }
 

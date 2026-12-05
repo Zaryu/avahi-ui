@@ -276,18 +276,25 @@ async def test_no_repeating_by_default_and_repeater_crud(
     )
     assert dup_resp.status_code == 409
 
-    # Forward direction eth1 -> eth0 works (and never touches unconfigured eth2)
-    fwd_oneway = await reflector.process_packet(
-        airplay_raw, "eth1", "192.168.20.41", active_interfaces=["eth0", "eth1", "eth2"]
-    )
-    assert list(fwd_oneway["forwarded"].keys()) == ["eth0"]
-
-    # Reverse direction eth0 -> eth1 is NOT forwarded while one-way
+    # Forward query direction eth1 -> eth0 works (and never touches unconfigured eth2)
     query_raw = _build_ptr_query("_airplay._tcp.local.")
+    fwd_oneway_q = await reflector.process_packet(
+        query_raw, "eth1", "192.168.20.41", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert list(fwd_oneway_q["forwarded"].keys()) == ["eth0"]
+
+    # Reverse query direction eth0 -> eth1 is NOT forwarded while one-way
+    rev_query_raw = _build_ptr_query("_raop._tcp.local.")
     rev_oneway = await reflector.process_packet(
-        query_raw, "eth0", "192.168.10.41", active_interfaces=["eth0", "eth1", "eth2"]
+        rev_query_raw, "eth0", "192.168.10.41", active_interfaces=["eth0", "eth1", "eth2"]
     )
     assert rev_oneway["forwarded"] == {}
+
+    # Response from eth0 IS forwarded back to eth1 (completing discovery for eth1 -> eth0)
+    resp_back = await reflector.process_packet(
+        airplay_raw, "eth0", "192.168.10.41", active_interfaces=["eth0", "eth1", "eth2"]
+    )
+    assert list(resp_back["forwarded"].keys()) == ["eth1"]
 
     # Update to bidirectional and verify reverse direction works + simulator confirms repeater
     upd_resp = await ac.put(
@@ -330,7 +337,7 @@ async def test_no_repeating_by_default_and_repeater_crud(
     assert sim_ok.json()["final_action"] == "allowed"
 
     rev_bidir = await reflector.process_packet(
-        query_raw, "eth0", "192.168.10.42", active_interfaces=["eth0", "eth1", "eth2"]
+        rev_query_raw, "eth0", "192.168.10.42", active_interfaces=["eth0", "eth1", "eth2"]
     )
     assert list(rev_bidir["forwarded"].keys()) == ["eth1"]
 
@@ -416,7 +423,7 @@ async def test_multi_interface_repeaters_mesh_and_directional(
     assert dir_resp.status_code == 201
     assert dir_resp.json()["name"] == "og, eg, ug → iot"
 
-    # Traffic from ug goes only to iot (not og/eg); traffic from iot does not go back
+    # Query from ug goes only to iot (not og/eg); query from iot does not go back
     res_ug = await reflector.process_packet(
         _build_ptr_query("_airplay._tcp.local."),
         "ug",
@@ -425,13 +432,22 @@ async def test_multi_interface_repeaters_mesh_and_directional(
     )
     assert list(res_ug["forwarded"].keys()) == ["iot"]
 
-    res_iot = await reflector.process_packet(
+    res_iot_q = await reflector.process_packet(
         _build_ptr_query("_googlecast._tcp.local."),
         "iot",
         "10.0.4.10",
         active_interfaces=all_ifaces,
     )
-    assert res_iot["forwarded"] == {}
+    assert res_iot_q["forwarded"] == {}
+
+    # Response/announcement from iot flows back to og, eg, ug (but never reverse queries)
+    res_iot_resp = await reflector.process_packet(
+        _build_airplay_response(),
+        "iot",
+        "10.0.4.20",
+        active_interfaces=all_ifaces,
+    )
+    assert sorted(res_iot_resp["forwarded"].keys()) == ["eg", "og", "ug"]
 
     sim_dir = await ac.post(
         "/api/v1/rules/simulate",
@@ -440,6 +456,7 @@ async def test_multi_interface_repeaters_mesh_and_directional(
             "src_interface": "og",
             "dst_interface": "iot",
             "src_ip": "10.0.1.11",
+            "packet_type": "query",
             "service_type": "_ipp._tcp",
         },
     )
@@ -453,11 +470,26 @@ async def test_multi_interface_repeaters_mesh_and_directional(
             "src_interface": "iot",
             "dst_interface": "og",
             "src_ip": "10.0.4.11",
+            "packet_type": "query",
             "service_type": "_ipp._tcp",
         },
     )
     assert sim_rev.status_code == 200
     assert sim_rev.json()["repeater_configured"] is False
+
+    sim_rev_resp = await ac.post(
+        "/api/v1/rules/simulate",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "src_interface": "iot",
+            "dst_interface": "og",
+            "src_ip": "10.0.4.11",
+            "packet_type": "response",
+            "service_type": "_ipp._tcp",
+        },
+    )
+    assert sim_rev_resp.status_code == 200
+    assert sim_rev_resp.json()["repeater_configured"] is True
 
 
 async def test_policy_reflector_packet_filtering_coalescing_and_loop_prevention(
@@ -805,7 +837,7 @@ async def test_single_packet_multi_record_consolidates_stream_decision(
         json={
             "source_interfaces": ["ug"],
             "target_interfaces": ["eg", "iot", "og"],
-            "bidirectional": False,
+            "bidirectional": True,
             "enabled": True,
         },
     )
@@ -830,3 +862,207 @@ async def test_single_packet_multi_record_consolidates_stream_decision(
     assert dec["record_types"] == ["A", "AAAA", "TXT"]
     assert dec["record_type"] == "A, AAAA, TXT"
     assert dec["record_count"] == 3
+
+
+async def test_reflected_query_clears_rfc6762_qu_bit(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og"],
+            "target_interfaces": ["iot"],
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+
+    q_pkt = DNSRecord(header=DNSHeader(id=0, qr=0, aa=0))
+    q_pkt.add_question(DNSQuestion("_googlecast._tcp.local.", QTYPE.PTR, qclass=0x8001))
+
+    res = await app_instance.state.reflector.process_packet(
+        q_pkt.pack(),
+        "og",
+        "10.0.1.50",
+        active_interfaces=["og", "iot"],
+    )
+    assert "iot" in res["forwarded"]
+    reparsed = DNSRecord.parse(res["forwarded"]["iot"])
+    assert len(reparsed.questions) == 1
+    assert reparsed.questions[0].qclass == 0x0001
+    assert (reparsed.questions[0].qclass & 0x8000) == 0
+
+
+async def test_directional_repeater_allows_lan_to_discover_iot_without_leaking_lan(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["eg", "og", "ug"],
+            "target_interfaces": ["iot"],
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+
+    reflector = app_instance.state.reflector
+    all_ifaces = ["eg", "og", "ug", "iot"]
+
+    # Phone on og searches for Chromecast on iot -> forwarded to iot
+    q_og = await reflector.process_packet(
+        _build_ptr_query("_googlecast._tcp.local."),
+        "og",
+        "10.0.1.30",
+        active_interfaces=all_ifaces,
+    )
+    assert list(q_og["forwarded"].keys()) == ["iot"]
+
+    # Chromecast on iot responds -> forwarded back to all LAN floors (eg, og, ug)
+    r_iot = await reflector.process_packet(
+        _build_chromecast_response(),
+        "iot",
+        "10.0.4.30",
+        active_interfaces=all_ifaces,
+    )
+    assert sorted(r_iot["forwarded"].keys()) == ["eg", "og", "ug"]
+
+    # IoT device query does NOT trigger leakage into LAN
+    q_iot = await reflector.process_packet(
+        _build_ptr_query("_smb._tcp.local."),
+        "iot",
+        "10.0.4.31",
+        active_interfaces=all_ifaces,
+    )
+    assert q_iot["forwarded"] == {}
+
+    # LAN AirPlay server response on eg does NOT leak into IoT
+    r_eg = await reflector.process_packet(
+        _build_airplay_response(),
+        "eg",
+        "10.0.2.30",
+        active_interfaces=all_ifaces,
+    )
+    assert r_eg["forwarded"] == {}
+
+
+async def test_dual_family_reflection_sends_both_v4_and_v6_with_cross_family_dedup(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from app.mdns_filter.reflector import MdnsPolicyReflector
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og"],
+            "target_interfaces": ["eg"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+
+    sent_v4: list[tuple[bytes, tuple[str, int]]] = []
+    sent_v6: list[tuple[bytes, tuple[str, int]]] = []
+
+    class DummyTransport:
+        def __init__(self, sink: list[tuple[bytes, tuple[str, int]]]) -> None:
+            self.sink = sink
+
+        def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+            self.sink.append((data, addr))
+
+        def close(self) -> None:
+            pass
+
+    reflector = MdnsPolicyReflector(
+        session_factory=app_instance.state.session_factory,
+        network_service=app_instance.state.network_service,
+        event_bus=app_instance.state.event_bus,
+        enable_sockets=True,
+    )
+    reflector._transports_v4["eg"] = DummyTransport(sent_v4)  # type: ignore[assignment]
+    reflector._transports_v6["eg"] = DummyTransport(sent_v6)  # type: ignore[assignment]
+
+    q_raw = _build_ptr_query("_hap._tcp.local.")
+    # IPv6 query from og must reflect out on BOTH IPv4 and IPv6 sockets on eg
+    res_v6 = await reflector.process_packet(
+        q_raw,
+        "og",
+        "fe80::1234",
+        active_interfaces=["og", "eg"],
+    )
+    assert "eg" in res_v6["forwarded"]
+    assert len(sent_v4) == 1 and sent_v4[0][1][0] == "224.0.0.251"
+    assert len(sent_v6) == 1 and sent_v6[0][1][0] == "ff02::fb"
+
+    # Immediate IPv4 twin from dual-stack host on og is suppressed by cross-family dedup
+    res_v4_twin = await reflector.process_packet(
+        q_raw,
+        "og",
+        "10.0.1.25",
+        active_interfaces=["og", "eg"],
+    )
+    assert res_v4_twin["ignored_loop"] is True
+    assert len(sent_v4) == 1
+    assert len(sent_v6) == 1
+
+
+async def test_unfiltered_response_forwarded_verbatim_and_additional_only_supported(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from dnslib import EDNS0, RD, RR
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og"],
+            "target_interfaces": ["eg"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+
+    # Response with NSEC + EDNS0 OPT records should pass through byte-for-byte intact
+    resp = DNSRecord(header=DNSHeader(id=0, qr=1, aa=1))
+    resp.add_answer(
+        RR("_hue._tcp.local.", QTYPE.PTR, ttl=4500, rdata=PTR("Hue._hue._tcp.local."))
+    )
+    resp.add_ar(RR("hue.local.", 47, rclass=0x8001, ttl=120, rdata=RD(b"\x03hue\x05local\x00")))
+    resp.add_ar(EDNS0(udp_len=1440))
+    raw_resp = resp.pack()
+
+    res_verbatim = await app_instance.state.reflector.process_packet(
+        raw_resp,
+        "og",
+        "10.0.1.90",
+        active_interfaces=["og", "eg"],
+    )
+    assert res_verbatim["forwarded"]["eg"] == raw_resp
+
+    # Response containing records ONLY in Additional section is also forwarded cleanly
+    ar_only = DNSRecord(header=DNSHeader(id=0, qr=1, aa=1))
+    ar_only.add_ar(RR("printer.local.", QTYPE.A, rclass=0x8001, ttl=120, rdata=A("10.0.1.91")))
+    raw_ar_only = ar_only.pack()
+    res_ar_only = await app_instance.state.reflector.process_packet(
+        raw_ar_only,
+        "og",
+        "10.0.1.91",
+        active_interfaces=["og", "eg"],
+    )
+    assert res_ar_only["forwarded"]["eg"] == raw_ar_only

@@ -210,9 +210,9 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Avahi and the Policy Reflector do not repeat mDNS traffic by default. Add interface
-            repeaters manually (supports multi-interface groups like{" "}
-            <span className="font-mono">og, eg, ug ↔ og, eg, ug</span> or{" "}
-            <span className="font-mono">og, eg, ug → iot</span>).
+            repeaters manually (e.g. <span className="font-mono">og, eg, ug ↔ og, eg, ug</span> for
+            full mesh, or <span className="font-mono">og, eg, ug → iot</span> so LAN floors can
+            query &amp; discover IoT devices without leaking LAN announcements back to IoT).
           </p>
         </div>
 
@@ -507,8 +507,8 @@ export function RepeaterManager({ interfaces }: { interfaces: InterfaceInfo[] })
                 onChange={(e) => setBidirectional(e.target.value === "bidirectional")}
                 className="w-full max-w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm"
               >
-                <option value="bidirectional">↔ Bidirectional (both ways / mesh)</option>
-                <option value="directional">→ Directional (source to target only)</option>
+                <option value="bidirectional">↔ Bidirectional (both sides discover each other / mesh)</option>
+                <option value="directional">→ Directional (source discovers target: queries →, responses ←)</option>
               </select>
             </div>
             <div>

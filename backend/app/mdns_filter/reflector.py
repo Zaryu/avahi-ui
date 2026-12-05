@@ -228,18 +228,32 @@ def resolve_repeater_targets(
     repeaters: list[InterfaceRepeater],
     src_iface: str,
     active_interfaces: list[str],
+    *,
+    packet_type: str = "query",
 ) -> list[str]:
-    """Return active target interfaces allowed to receive mDNS from src_iface."""
+    """Return active target interfaces allowed to receive mDNS from src_iface.
+
+    For directional repeaters (source -> target, meaning source discovers target):
+    - queries flow from source -> target
+    - responses/announcements flow back from target -> source
+    """
     allowed: set[str] = set()
+    is_response = packet_type == "response"
     for rep in repeaters:
         if not rep.enabled:
             continue
         srcs = list(rep.source_interfaces_json or [])
         dsts = list(rep.target_interfaces_json or [])
-        if src_iface in srcs:
+        if rep.bidirectional:
+            if src_iface in srcs:
+                allowed.update(dsts)
+            if src_iface in dsts:
+                allowed.update(srcs)
+        elif is_response:
+            if src_iface in dsts:
+                allowed.update(srcs)
+        elif src_iface in srcs:
             allowed.update(dsts)
-        if rep.bidirectional and src_iface in dsts:
-            allowed.update(srcs)
     allowed.discard(src_iface)
     return [iface for iface in active_interfaces if iface in allowed]
 
@@ -248,18 +262,27 @@ def find_matching_repeater(
     repeaters: list[InterfaceRepeater],
     src_iface: str,
     dst_iface: str,
+    *,
+    packet_type: str = "query",
 ) -> InterfaceRepeater | None:
-    """Return the first enabled repeater allowing forwarding from src_iface to dst_iface."""
+    """Return the first enabled repeater permitting the directed packet flow."""
     if src_iface == dst_iface:
         return None
+    is_response = packet_type == "response"
     for rep in repeaters:
         if not rep.enabled:
             continue
         srcs = list(rep.source_interfaces_json or [])
         dsts = list(rep.target_interfaces_json or [])
-        if src_iface in srcs and dst_iface in dsts:
-            return rep
-        if rep.bidirectional and src_iface in dsts and dst_iface in srcs:
+        if rep.bidirectional:
+            if (src_iface in srcs and dst_iface in dsts) or (
+                src_iface in dsts and dst_iface in srcs
+            ):
+                return rep
+        elif is_response:
+            if src_iface in dsts and dst_iface in srcs:
+                return rep
+        elif src_iface in srcs and dst_iface in dsts:
             return rep
     return None
 
@@ -294,6 +317,9 @@ class _MulticastInterfaceProtocol(asyncio.DatagramProtocol):
         src_ip = str(addr[0])
         asyncio.create_task(self.reflector.handle_wire_datagram(data, self.iface_name, src_ip))
 
+    def error_received(self, exc: Exception) -> None:
+        logger.warning("mDNS UDP socket error on %s: %s", self.iface_name, exc)
+
 
 class MdnsPolicyReflector:
     """Evaluates and selectively reflects mDNS packets across LXC interfaces."""
@@ -323,12 +349,22 @@ class MdnsPolicyReflector:
         self._local_ips: set[str] = set()
         self._last_discovered_ips: set[str] = set()
         self._recent_forwarded: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._recent_cross_family: OrderedDict[tuple[str, str], tuple[int, float]] = OrderedDict()
         self._process_lock = asyncio.Lock()
+        self._sockets_active = False
         self._rate_buckets: dict[str, deque[float]] = {}
         self._last_rate_warn: dict[str, float] = {}
         self._cached_interfaces: list[str] = []
         self._cached_interfaces_at: float = 0.0
         self._sent_hook: list[tuple[str, bytes]] = []  # populated when sockets disabled (tests)
+
+    @property
+    def bound_v4_interfaces(self) -> list[str]:
+        return sorted(self._transports_v4)
+
+    @property
+    def bound_v6_interfaces(self) -> list[str]:
+        return sorted(self._transports_v6)
 
     async def get_enabled_repeaters(self, db: AsyncSession) -> list[InterfaceRepeater]:
         stmt = (
@@ -357,6 +393,32 @@ class MdnsPolicyReflector:
         )
         return filter_mode, default_policy
 
+    async def _bind_missing_transports(self, usable: list[Any]) -> None:
+        loop = asyncio.get_running_loop()
+        for iface in usable:
+            v4_ip = next((c.split("/", 1)[0] for c in iface.ipv4_addresses), None)
+            if v4_ip and iface.name not in self._transports_v4:
+                try:
+                    sock = self._create_ipv4_socket(iface.name, v4_ip, ifindex=iface.index)
+                    transport, _ = await loop.create_datagram_endpoint(
+                        lambda name=iface.name: _MulticastInterfaceProtocol(self, name),
+                        sock=sock,
+                    )
+                    self._transports_v4[iface.name] = transport
+                except OSError as exc:
+                    logger.warning("Failed to bind IPv4 mDNS socket on %s: %s", iface.name, exc)
+
+            if iface.ipv6_addresses and iface.name not in self._transports_v6:
+                try:
+                    sock6 = self._create_ipv6_socket(iface.name, iface.index)
+                    transport6, _ = await loop.create_datagram_endpoint(
+                        lambda name=iface.name: _MulticastInterfaceProtocol(self, name),
+                        sock=sock6,
+                    )
+                    self._transports_v6[iface.name] = transport6
+                except OSError as exc:
+                    logger.debug("Failed to bind IPv6 mDNS socket on %s: %s", iface.name, exc)
+
     async def _get_active_interfaces_and_refresh_ips(self) -> list[str]:
         now = time.monotonic()
         if (now - self._cached_interfaces_at) < 5.0 and self._cached_interfaces:
@@ -373,6 +435,8 @@ class MdnsPolicyReflector:
             self._last_discovered_ips = discovered
         self._cached_interfaces = [i.name for i in usable]
         self._cached_interfaces_at = now
+        if self.enable_sockets and self._sockets_active:
+            await self._bind_missing_transports(usable)
         return list(self._cached_interfaces)
 
     async def start(self) -> None:
@@ -410,7 +474,7 @@ class MdnsPolicyReflector:
             )
             return
 
-        loop = asyncio.get_running_loop()
+        self._sockets_active = True
         interfaces = await self.network_service.list_interfaces()
         usable = [i for i in interfaces if i.is_usable_for_mdns]
         discovered = {
@@ -423,32 +487,8 @@ class MdnsPolicyReflector:
         self._cached_interfaces = [i.name for i in usable]
         self._cached_interfaces_at = time.monotonic()
 
-        bound_count = 0
-        for iface in usable:
-            v4_ip = next((c.split("/", 1)[0] for c in iface.ipv4_addresses), None)
-            if v4_ip:
-                try:
-                    sock = self._create_ipv4_socket(iface.name, v4_ip)
-                    transport, _ = await loop.create_datagram_endpoint(
-                        lambda name=iface.name: _MulticastInterfaceProtocol(self, name),
-                        sock=sock,
-                    )
-                    self._transports_v4[iface.name] = transport
-                    bound_count += 1
-                except OSError as exc:
-                    logger.warning("Failed to bind IPv4 mDNS socket on %s: %s", iface.name, exc)
-
-            if iface.ipv6_addresses:
-                try:
-                    sock6 = self._create_ipv6_socket(iface.name, iface.index)
-                    transport6, _ = await loop.create_datagram_endpoint(
-                        lambda name=iface.name: _MulticastInterfaceProtocol(self, name),
-                        sock=sock6,
-                    )
-                    self._transports_v6[iface.name] = transport6
-                    bound_count += 1
-                except OSError as exc:
-                    logger.debug("Failed to bind IPv6 mDNS socket on %s: %s", iface.name, exc)
+        await self._bind_missing_transports(usable)
+        bound_count = len(self._transports_v4) + len(self._transports_v6)
 
         self.running = bound_count > 0 and self.active_repeater_count > 0
         if bound_count == 0:
@@ -465,6 +505,7 @@ class MdnsPolicyReflector:
             )
 
     async def stop(self) -> None:
+        self._sockets_active = False
         for transport in list(self._transports_v4.values()):
             transport.close()
         for transport in list(self._transports_v6.values()):
@@ -474,42 +515,73 @@ class MdnsPolicyReflector:
         self.running = False
         self.socket_status = "Stopped"
 
-    def _create_ipv4_socket(self, iface_name: str, local_ip: str) -> socket.socket:
+    def _create_ipv4_socket(
+        self,
+        iface_name: str,
+        local_ip: str | None = None,
+        *,
+        ifindex: int = 0,
+    ) -> socket.socket:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
             with contextlib.suppress(OSError):
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
-        with contextlib.suppress(OSError):
-            sock.setsockopt(socket.IPPROTO_IP, _IP_MULTICAST_ALL, 0)
-        sock.bind(("", MDNS_PORT))
-        mreq = struct.pack("=4s4s", socket.inet_aton(MDNS_IPV4_GROUP), socket.inet_aton(local_ip))
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip))
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-        sock.setblocking(False)
-        return sock
+                sock.setsockopt(socket.IPPROTO_IP, _IP_MULTICAST_ALL, 0)
+            sock.bind(("", MDNS_PORT))
+            if ifindex > 0:
+                mreqn = struct.pack(
+                    "=4s4si",
+                    socket.inet_aton(MDNS_IPV4_GROUP),
+                    socket.inet_aton("0.0.0.0"),  # nosec B104
+                    ifindex,
+                )
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreqn)
+                mreqn_if = struct.pack(
+                    "=4s4si", b"\x00\x00\x00\x00", b"\x00\x00\x00\x00", ifindex
+                )
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, mreqn_if)
+            elif local_ip:
+                mreq = struct.pack(
+                    "=4s4s", socket.inet_aton(MDNS_IPV4_GROUP), socket.inet_aton(local_ip)
+                )
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+                sock.setsockopt(
+                    socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip)
+                )
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            sock.setblocking(False)
+            return sock
+        except Exception:
+            with contextlib.suppress(OSError):
+                sock.close()
+            raise
 
     def _create_ipv6_socket(self, iface_name: str, ifindex: int) -> socket.socket:
         sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
             with contextlib.suppress(OSError):
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
-        with contextlib.suppress(OSError):
-            sock.setsockopt(socket.IPPROTO_IPV6, _IPV6_MULTICAST_ALL, 0)
-        sock.bind(("::", MDNS_PORT))
-        mreq = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, MDNS_IPV6_GROUP), ifindex)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, struct.pack("=I", ifindex))
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, 0)
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
-        sock.setblocking(False)
-        return sock
+                sock.setsockopt(socket.IPPROTO_IPV6, _IPV6_MULTICAST_ALL, 0)
+            sock.bind(("::", MDNS_PORT))
+            mreq = struct.pack(
+                "=16sI", socket.inet_pton(socket.AF_INET6, MDNS_IPV6_GROUP), ifindex
+            )
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq)
+            sock.setsockopt(
+                socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, struct.pack("=I", ifindex)
+            )
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, 0)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+            sock.setblocking(False)
+            return sock
+        except Exception:
+            with contextlib.suppress(OSError):
+                sock.close()
+            raise
 
     def _prune_loop_cache(self, now: float) -> None:
         cutoff = now - 2.0
@@ -583,29 +655,57 @@ class MdnsPolicyReflector:
         except Exception as exc:
             logger.debug("Failed processing mDNS packet from %s on %s: %s", src_ip, src_iface, exc)
 
+    def _is_cross_family_duplicate(
+        self, semantic_sig: str, src_iface: str, src_ip: str
+    ) -> bool:
+        """Drop rapid IPv4/IPv6 dual-stack duplicate from the same interface within 0.3s."""
+        try:
+            family = ipaddress.ip_address(_normalize_ip(src_ip)).version
+        except ValueError:
+            return False
+
+        now = time.monotonic()
+        cutoff = now - 0.3
+        while (
+            self._recent_cross_family
+            and next(iter(self._recent_cross_family.values()))[1] < cutoff
+        ):
+            self._recent_cross_family.popitem(last=False)
+
+        key = (semantic_sig, src_iface)
+        prev = self._recent_cross_family.get(key)
+        if prev is not None and (now - prev[1]) < 0.3 and prev[0] != family:
+            return True
+        self._recent_cross_family[key] = (family, now)
+        while len(self._recent_cross_family) > 2048:
+            self._recent_cross_family.popitem(last=False)
+        return False
+
     def _send_to_interface(
         self,
         dst_iface: str,
         payload: bytes,
-        src_ip: str,
         *,
         raw_bytes: bytes | None = None,
         semantic_sig: str | None = None,
     ) -> None:
         self._mark_forwarded(payload, dst_iface, raw_bytes=raw_bytes, semantic_sig=semantic_sig)
-        try:
-            is_v6 = ipaddress.ip_address(_normalize_ip(src_ip)).version == 6
-        except ValueError:
-            is_v6 = False
-
         if not self.enable_sockets:
             self._sent_hook.append((dst_iface, payload))
             return
 
-        if is_v6 and dst_iface in self._transports_v6:
-            self._transports_v6[dst_iface].sendto(payload, (MDNS_IPV6_GROUP, MDNS_PORT))
-        elif dst_iface in self._transports_v4:
+        sent = False
+        if dst_iface in self._transports_v4:
             self._transports_v4[dst_iface].sendto(payload, (MDNS_IPV4_GROUP, MDNS_PORT))
+            sent = True
+        if dst_iface in self._transports_v6:
+            self._transports_v6[dst_iface].sendto(payload, (MDNS_IPV6_GROUP, MDNS_PORT))
+            sent = True
+        if not sent:
+            logger.warning(
+                "Cannot forward mDNS packet to %s: no bound multicast socket on interface",
+                dst_iface,
+            )
 
     async def _ingest_mdns_inventory(
         self,
@@ -700,6 +800,9 @@ class MdnsPolicyReflector:
             ):
                 return {"ignored_loop": True, "forwarded": {}}
 
+            if semantic_sig and self._is_cross_family_duplicate(semantic_sig, src_iface, src_ip):
+                return {"ignored_loop": True, "forwarded": {}}
+
             if not self._check_rate_limit(src_iface):
                 return {
                     "ignored_loop": False,
@@ -725,7 +828,10 @@ class MdnsPolicyReflector:
 
                 enabled_repeaters = await self.get_enabled_repeaters(db)
                 target_interfaces = resolve_repeater_targets(
-                    enabled_repeaters, src_iface, active_interfaces
+                    enabled_repeaters,
+                    src_iface,
+                    active_interfaces,
+                    packet_type=parsed.packet_type,
                 )
                 if not target_interfaces:
                     return {"ignored_loop": False, "forwarded": {}, "decisions": []}
@@ -744,6 +850,7 @@ class MdnsPolicyReflector:
                 # Group decisions across target interfaces per evaluated item
                 allowed_q_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
                 allowed_a_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
+                allowed_ar_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
                 blocked_names_by_dst: dict[str, set[str]] = {
                     dst: set() for dst in target_interfaces
                 }
@@ -773,6 +880,8 @@ class MdnsPolicyReflector:
                                 allowed_q_by_dst[dst].add(item.index)
                             elif item.section == "answer":
                                 allowed_a_by_dst[dst].add(item.index)
+                            elif item.section == "additional":
+                                allowed_ar_by_dst[dst].add(item.index)
                         else:
                             blocked_names_by_dst[dst].add(item.record_name)
                             if item.target:
@@ -871,14 +980,15 @@ class MdnsPolicyReflector:
                     parsed,
                     allowed_question_indices=allowed_q_by_dst[dst],
                     allowed_answer_indices=allowed_a_by_dst[dst],
+                    allowed_additional_indices=allowed_ar_by_dst[dst],
                     blocked_names_or_targets=blocked_names_by_dst[dst],
+                    raw_bytes=raw_bytes,
                 )
                 if payload is not None:
                     forwarded[dst] = payload
                     self._send_to_interface(
                         dst,
                         payload,
-                        src_ip,
                         raw_bytes=raw_bytes,
                         semantic_sig=semantic_sig,
                     )

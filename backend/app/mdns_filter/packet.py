@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from dnslib import QTYPE, DNSHeader, DNSRecord
+from dnslib import QTYPE, DNSHeader, DNSQuestion, DNSRecord
 
 _SERVICE_SPLIT_RE = re.compile(r"^(.+?)\.(_{1}[a-zA-Z0-9_-]+\._(?:tcp|udp))(?:\.local)?\.?$", re.I)
 _SERVICE_ONLY_RE = re.compile(r"^(_{1}[a-zA-Z0-9_-]+\._(?:tcp|udp))(?:\.local)?\.?$", re.I)
@@ -210,33 +210,107 @@ def compute_packet_signature(parsed: ParsedMdnsPacket) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
+def _seed_needed_names(
+    items: list[ParsedMdnsItem],
+    indices: set[int],
+    needed_names: set[str],
+) -> None:
+    for idx in sorted(indices):
+        if 0 <= idx < len(items):
+            item = items[idx]
+            if item.record_type not in {"A", "AAAA"}:
+                needed_names.add(item.record_name.lower())
+                if item.target:
+                    needed_names.add(item.target.lower())
+                if item.hostname:
+                    needed_names.add(item.hostname.lower())
+
+
 def build_filtered_packet(
     parsed: ParsedMdnsPacket,
     *,
     allowed_question_indices: set[int],
     allowed_answer_indices: set[int],
+    allowed_additional_indices: set[int] | None = None,
     blocked_names_or_targets: set[str] | None = None,
+    raw_bytes: bytes | None = None,
 ) -> bytes | None:
-    """Rebuild an mDNS DNS packet containing only allowed records and their companions."""
+    """Rebuild an mDNS packet with allowed records; clear QU on queries."""
     blocked_lower = {name.lower() for name in (blocked_names_or_targets or set())}
+    extra_ar_indices = allowed_additional_indices or set()
+
+    if parsed.packet_type == "query":
+        # Clear RFC 6762 section 5.4 QU bit (0x8000) on reflected queries so
+        # target-subnet devices answer via multicast rather than unicast to LXC.
+        kept_questions = [
+            DNSQuestion(q.qname, q.qtype, q.qclass & 0x7FFF)
+            for i in sorted(allowed_question_indices)
+            if 0 <= i < len(parsed.dns.questions)
+            for q in (parsed.dns.questions[i],)
+        ]
+        if not kept_questions:
+            return None
+        header = DNSHeader(
+            id=parsed.dns.header.id,
+            qr=0,
+            opcode=parsed.dns.header.opcode,
+            aa=0,
+            tc=0,
+            rd=parsed.dns.header.rd,
+            ra=0,
+            rcode=0,
+        )
+        return DNSRecord(header=header, questions=kept_questions).pack()
+
+    all_answers_allowed = len(parsed.answers) > 0 and len(allowed_answer_indices) == len(
+        parsed.answers
+    )
+    all_additionals_allowed = (
+        len(parsed.answers) == 0
+        and len(parsed.additionals) > 0
+        and len(extra_ar_indices) == len(parsed.additionals)
+    )
+    if (
+        raw_bytes is not None
+        and not blocked_lower
+        and (all_answers_allowed or all_additionals_allowed)
+    ):
+        # Preserve raw UTF-8 labels, companion RRs (SRV/TXT/A/AAAA/NSEC/OPT),
+        # and compression pointers intact when nothing in the response is blocked.
+        return raw_bytes
 
     kept_questions = [
-        parsed.dns.questions[i]
+        DNSQuestion(q.qname, q.qtype, q.qclass & 0x7FFF)
         for i in sorted(allowed_question_indices)
         if 0 <= i < len(parsed.dns.questions)
+        for q in (parsed.dns.questions[i],)
     ]
 
-    # Track companion names referenced by kept PTR/SRV answers first
     needed_names: set[str] = set()
-    for idx in allowed_answer_indices:
-        if 0 <= idx < len(parsed.answers):
-            ans = parsed.answers[idx]
-            if ans.record_type not in {"A", "AAAA"}:
-                needed_names.add(ans.record_name.lower())
-                if ans.target:
-                    needed_names.add(ans.target.lower())
-                if ans.hostname:
-                    needed_names.add(ans.hostname.lower())
+    _seed_needed_names(parsed.answers, allowed_answer_indices, needed_names)
+    _seed_needed_names(parsed.additionals, extra_ar_indices, needed_names)
+
+    # Transitively resolve companion chains (PTR -> SRV -> A/AAAA) regardless of RR order
+    changed = True
+    while changed:
+        changed = False
+        for idx, ar_item in enumerate(parsed.additionals):
+            rname_l = ar_item.record_name.lower()
+            target_l = ar_item.target.lower() if ar_item.target else None
+            if rname_l in blocked_lower or (target_l and target_l in blocked_lower):
+                continue
+            selected = (
+                idx in extra_ar_indices
+                or rname_l in needed_names
+                or (target_l is not None and target_l in needed_names)
+            )
+            if not selected:
+                continue
+            host_l = ar_item.hostname.lower() if ar_item.hostname else None
+            for candidate in (rname_l, target_l, host_l):
+                if candidate and candidate not in blocked_lower and candidate not in needed_names:
+                    needed_names.add(candidate)
+                    changed = True
 
     kept_answers = []
     for idx in sorted(allowed_answer_indices):
@@ -253,14 +327,17 @@ def build_filtered_packet(
     kept_additionals = []
     for idx, ar_item in enumerate(parsed.additionals):
         rname_l = ar_item.record_name.lower()
-        if rname_l in blocked_lower:
+        target_l = ar_item.target.lower() if ar_item.target else None
+        if rname_l in blocked_lower or (target_l and target_l in blocked_lower):
             continue
-        if rname_l in needed_names or (ar_item.target and ar_item.target.lower() in needed_names):
+        if (
+            idx in extra_ar_indices
+            or rname_l in needed_names
+            or (target_l is not None and target_l in needed_names)
+        ):
             kept_additionals.append(parsed.dns.ar[idx])
-            if ar_item.hostname:
-                needed_names.add(ar_item.hostname.lower())
 
-    if not kept_questions and not kept_answers:
+    if not kept_questions and not kept_answers and not kept_additionals:
         return None
 
     header = DNSHeader(
@@ -277,7 +354,7 @@ def build_filtered_packet(
         header=header,
         questions=kept_questions,
         rr=kept_answers,
-        auth=parsed.dns.auth if kept_answers else [],
+        auth=parsed.dns.auth if (kept_answers or kept_additionals) else [],
         ar=kept_additionals,
     )
     return out.pack()

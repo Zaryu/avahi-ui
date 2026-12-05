@@ -276,6 +276,7 @@ export const api = {
     src_interface: string;
     dst_interface: string;
     src_ip: string;
+    packet_type?: "query" | "response";
     service_type?: string;
     instance_name?: string;
     hostname?: string;

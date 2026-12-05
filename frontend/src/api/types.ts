@@ -54,6 +54,8 @@ export interface DashboardSummary {
     status: string;
     active_repeaters_count: number;
     repeater_interfaces: string[];
+    bound_v4_interfaces?: string[];
+    bound_v6_interfaces?: string[];
   };
   interfaces_total: number;
   interfaces_usable: number;
@@ -130,6 +132,8 @@ export interface MdnsStatus {
     status: string;
     active_repeaters_count: number;
     repeater_interfaces: string[];
+    bound_v4_interfaces?: string[];
+    bound_v6_interfaces?: string[];
   };
 }
 
