@@ -24,7 +24,7 @@ import {
 } from "recharts";
 import { api } from "../api/client";
 import type { TimeRange } from "../api/types";
-import { ActionBadge, formatBytes, formatUptime } from "../components/Badges";
+import { ActionBadge, RepeatBadge, formatBytes, formatUptime } from "../components/Badges";
 import { useLiveStream } from "../hooks/useLiveStream";
 
 const RANGES: TimeRange[] = ["1h", "6h", "24h", "7d", "30d"];
@@ -348,7 +348,7 @@ export function DashboardPage() {
           ) : (
             events.map((ev, idx) => (
               <div key={`${ev.timestamp}-${idx}`} className="py-2 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   {ev.kind === "rule_decision" && ev.action ? (
                     <ActionBadge action={ev.action} />
                   ) : (
@@ -356,9 +356,16 @@ export function DashboardPage() {
                       {ev.event_type || "MDNS"}
                     </span>
                   )}
+                  <RepeatBadge count={ev.repeat_count ?? 1} />
                   <span className="font-mono truncate">
                     {ev.service_type || ev.record_name || ev.instance_name}
                   </span>
+                  {ev.record_type && (
+                    <span className="shrink-0 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                      {ev.packet_type ? `${ev.packet_type.toUpperCase()} · ` : ""}
+                      {ev.record_type}
+                    </span>
+                  )}
                   {ev.rule_name && (
                     <span className="text-slate-400 truncate">via {ev.rule_name}</span>
                   )}

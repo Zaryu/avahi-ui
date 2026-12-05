@@ -420,4 +420,7 @@ export interface StreamEvent {
   instance_name?: string | null;
   record_name?: string;
   record_type?: string;
+  packet_type?: string;
+  record_types?: string[];
+  repeat_count?: number;
 }

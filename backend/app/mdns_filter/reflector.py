@@ -66,6 +66,39 @@ def _floor_bucket(ts: datetime, granularity: str) -> datetime:
     return utc.replace(minute=0, second=0, microsecond=0)
 
 
+def _consolidate_stream_decisions(
+    decisions: list[dict[str, Any]],
+    packet_type: str,
+) -> list[dict[str, Any]]:
+    """Merge per-record decisions within one packet into a single SSE decision per target/rule."""
+    grouped: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+    for dec in decisions:
+        key = (
+            dec["rule_id"],
+            dec["rule_name"],
+            dec["action"],
+            dec["src_interface"],
+            tuple(dec["dst_interfaces"]),
+            dec["service_type"],
+            dec["record_name"],
+        )
+        rt = str(dec["record_type"])
+        existing = grouped.get(key)
+        if existing is None:
+            grouped[key] = {
+                **dec,
+                "packet_type": packet_type,
+                "record_types": [rt],
+                "record_count": 1,
+            }
+        else:
+            existing["record_count"] += 1
+            if rt not in existing["record_types"]:
+                existing["record_types"].append(rt)
+                existing["record_type"] = ", ".join(existing["record_types"])
+    return list(grouped.values())
+
+
 async def upsert_metrics_rollup(
     db: AsyncSession,
     *,
@@ -850,7 +883,10 @@ class MdnsPolicyReflector:
                         semantic_sig=semantic_sig,
                     )
 
-        for dec in decisions_summary:
+        consolidated_decisions = _consolidate_stream_decisions(
+            decisions_summary, parsed.packet_type
+        )
+        for dec in consolidated_decisions:
             await self.event_bus.publish(
                 {
                     "kind": "rule_decision",
@@ -862,5 +898,5 @@ class MdnsPolicyReflector:
         return {
             "ignored_loop": False,
             "forwarded": forwarded,
-            "decisions": decisions_summary,
+            "decisions": consolidated_decisions,
         }

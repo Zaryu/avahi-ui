@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "../api/client";
+import type { StreamEvent } from "../api/types";
 import { ActionBadge, RepeatBadge } from "../components/Badges";
 import { RepeaterManager } from "../components/RepeaterManager";
+import { mergeStreamEvent } from "../hooks/useLiveStream";
 import { LoginPage } from "../pages/LoginPage";
 
 vi.mock("../hooks/useAuth", () => ({
@@ -232,5 +234,40 @@ describe("Avahi-UI Frontend Components", () => {
     expect(screen.getByText("Directional")).toBeInTheDocument();
     expect(screen.getAllByText("og (VLAN 10)").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("iot (VLAN 40)")).toBeInTheDocument();
+  });
+
+  it("coalesces repeated live stream decisions within the burst window", () => {
+    const baseEvent: StreamEvent = {
+      kind: "rule_decision",
+      timestamp: "2026-12-05T13:53:23.000Z",
+      action: "allowed",
+      rule_name: "Default Policy (ALLOW)",
+      src_interface: "ug",
+      dst_interfaces: ["eg", "iot", "og"],
+      record_name: "ecb5fa899f13.local",
+      record_type: "A, AAAA",
+    };
+
+    let list: StreamEvent[] = [];
+    list = mergeStreamEvent(list, baseEvent);
+    list = mergeStreamEvent(list, {
+      ...baseEvent,
+      timestamp: "2026-12-05T13:53:23.200Z",
+    });
+    list = mergeStreamEvent(list, {
+      ...baseEvent,
+      timestamp: "2026-12-05T13:53:23.400Z",
+    });
+    list = mergeStreamEvent(list, {
+      ...baseEvent,
+      timestamp: "2026-12-05T13:53:23.600Z",
+      record_name: "other-host.local",
+    });
+
+    expect(list).toHaveLength(2);
+    expect(list[0].record_name).toBe("other-host.local");
+    expect(list[0].repeat_count).toBe(1);
+    expect(list[1].record_name).toBe("ecb5fa899f13.local");
+    expect(list[1].repeat_count).toBe(3);
   });
 });

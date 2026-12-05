@@ -789,3 +789,44 @@ async def test_reflector_flood_rate_limiting(
 
     assert all("eg" in r["forwarded"] for r in results[:3])
     assert all(r.get("rate_limited") is True and r["forwarded"] == {} for r in results[3:])
+
+
+async def test_single_packet_multi_record_consolidates_stream_decision(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from dnslib import AAAA, RR, TXT
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["ug"],
+            "target_interfaces": ["eg", "iot", "og"],
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+
+    pkt = DNSRecord(header=DNSHeader(id=0, qr=1, aa=1))
+    pkt.add_answer(RR("ecb5fa899f13.local.", QTYPE.A, ttl=120, rdata=A("10.0.3.42")))
+    pkt.add_answer(RR("ecb5fa899f13.local.", QTYPE.AAAA, ttl=120, rdata=AAAA("fd00:3::42")))
+    pkt.add_answer(RR("ecb5fa899f13.local.", QTYPE.TXT, ttl=120, rdata=TXT(["role=bridge"])))
+
+    res = await app_instance.state.reflector.process_packet(
+        pkt.pack(),
+        "ug",
+        "10.0.3.42",
+        active_interfaces=["eg", "iot", "og", "ug"],
+    )
+    assert len(res["decisions"]) == 1
+    dec = res["decisions"][0]
+    assert dec["src_interface"] == "ug"
+    assert dec["dst_interfaces"] == ["eg", "iot", "og"]
+    assert dec["record_name"] == "ecb5fa899f13.local"
+    assert dec["packet_type"] == "response"
+    assert dec["record_types"] == ["A", "AAAA", "TXT"]
+    assert dec["record_type"] == "A, AAAA, TXT"
+    assert dec["record_count"] == 3
