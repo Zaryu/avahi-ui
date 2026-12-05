@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -190,6 +191,23 @@ def parse_mdns_packet(raw_bytes: bytes) -> ParsedMdnsPacket:
         auth=auth,
         additionals=additionals,
     )
+
+
+def compute_packet_signature(parsed: ParsedMdnsPacket) -> str:
+    """Build a canonical hash of questions/records ignoring TTL, ID, and compression."""
+    parts: list[str] = [parsed.packet_type]
+    q_parts = sorted(
+        f"Q:{q.record_name.lower()}:{q.record_type.upper()}" for q in parsed.questions
+    )
+    parts.extend(q_parts)
+    answer_pool = parsed.answers if parsed.answers else parsed.additionals
+    a_parts = sorted(
+        f"A:{a.record_name.lower()}:{a.record_type.upper()}:"
+        f"{(a.target or a.ip_address or '').lower()}:{a.port or 0}"
+        for a in answer_pool
+    )
+    parts.extend(a_parts)
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 def build_filtered_packet(

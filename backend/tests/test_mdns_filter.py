@@ -643,3 +643,149 @@ def test_compile_native_reflect_filters_warnings() -> None:
     )
     assert compiled["reflect_filters"] == ["_ipp._tcp.local"]
     assert len(compiled["warnings"]) == 1
+
+
+def test_ipv6_socket_binds_strictly_to_interface_and_v6only(
+    monkeypatch: Any,
+    app_instance: Any,
+) -> None:
+    import socket
+
+    calls: list[tuple[int, int, Any]] = []
+
+    class DummySocket:
+        def setsockopt(self, level: int, optname: int, value: Any) -> None:
+            calls.append((level, optname, value))
+
+        def bind(self, _addr: Any) -> None:
+            pass
+
+        def setblocking(self, _flag: bool) -> None:
+            pass
+
+    monkeypatch.setattr("app.mdns_filter.reflector.socket.socket", lambda *_a: DummySocket())
+    app_instance.state.reflector._create_ipv6_socket("og", 3)
+
+    assert (socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1) in calls
+    assert (socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"og") in calls
+    assert (socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, 0) in calls
+
+
+async def test_ipv4_mapped_local_ip_and_semantic_loop_suppression(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from dnslib import RR
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og", "eg", "ug"],
+            "target_interfaces": ["og", "eg", "ug"],
+            "bidirectional": True,
+            "enabled": True,
+        },
+    )
+
+    reflector = app_instance.state.reflector
+    reflector._local_ips.add("192.168.10.2")
+
+    # 1. IPv4-mapped IPv6 address matching a local IPv4 interface is dropped as self-traffic
+    mapped_res = await reflector.process_packet(
+        _build_ptr_query("_lutron._tcp.local."),
+        "og",
+        "::ffff:192.168.10.2",
+        active_interfaces=["og", "eg", "ug"],
+    )
+    assert mapped_res["ignored_loop"] is True
+    assert mapped_res["forwarded"] == {}
+
+    def _lutron_resp(*, ttl: int, pkt_id: int) -> bytes:
+        pkt = DNSRecord(header=DNSHeader(id=pkt_id, qr=1, aa=1))
+        pkt.add_answer(
+            RR("_lutron._tcp.local.", QTYPE.PTR, ttl=ttl, rdata=PTR("Hub._lutron._tcp.local."))
+        )
+        pkt.add_ar(
+            RR(
+                "Hub._lutron._tcp.local.",
+                QTYPE.SRV,
+                ttl=ttl,
+                rdata=SRV(0, 0, 8081, "lutron.local."),
+            )
+        )
+        pkt.add_ar(RR("lutron.local.", QTYPE.A, ttl=ttl, rdata=A("10.0.1.50")))
+        return pkt.pack()
+
+    # 2. Forward original announcement from og -> eg, ug
+    fwd = await reflector.process_packet(
+        _lutron_resp(ttl=120, pkt_id=0),
+        "og",
+        "10.0.1.50",
+        active_interfaces=["og", "eg", "ug"],
+    )
+    assert sorted(fwd["forwarded"].keys()) == ["eg", "ug"]
+
+    # 3. Re-encoded packet (different TTL & ID) coming back on eg is dropped via semantic loop sig
+    reencoded_loop = await reflector.process_packet(
+        _lutron_resp(ttl=60, pkt_id=42),
+        "eg",
+        "10.0.2.99",
+        active_interfaces=["og", "eg", "ug"],
+    )
+    assert reencoded_loop["ignored_loop"] is True
+    assert reencoded_loop["forwarded"] == {}
+
+    # 4. Repeating from original ingress og still processes normally (not blocked as a loop)
+    repeat_orig = await reflector.process_packet(
+        _lutron_resp(ttl=60, pkt_id=43),
+        "og",
+        "10.0.1.50",
+        active_interfaces=["og", "eg", "ug"],
+    )
+    assert repeat_orig["ignored_loop"] is False
+    assert sorted(repeat_orig["forwarded"].keys()) == ["eg", "ug"]
+
+
+async def test_reflector_flood_rate_limiting(
+    app_instance: Any,
+    admin_client: tuple[AsyncClient, dict[str, Any]],
+) -> None:
+    from app.mdns_filter.reflector import MdnsPolicyReflector
+
+    ac, auth = admin_client
+    csrf = auth["csrf_token"]
+    await ac.post(
+        "/api/v1/repeaters",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "source_interfaces": ["og"],
+            "target_interfaces": ["eg"],
+            "bidirectional": False,
+            "enabled": True,
+        },
+    )
+
+    limited_reflector = MdnsPolicyReflector(
+        session_factory=app_instance.state.session_factory,
+        network_service=app_instance.state.network_service,
+        event_bus=app_instance.state.event_bus,
+        enable_sockets=False,
+        rate_burst=3,
+    )
+
+    results = []
+    for idx in range(5):
+        res = await limited_reflector.process_packet(
+            _build_ptr_query(f"_svc{idx}._tcp.local."),
+            "og",
+            "10.0.1.75",
+            active_interfaces=["og", "eg"],
+        )
+        results.append(res)
+
+    assert all("eg" in r["forwarded"] for r in results[:3])
+    assert all(r.get("rate_limited") is True and r["forwarded"] == {} for r in results[3:])

@@ -10,7 +10,7 @@ import logging
 import socket
 import struct
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,13 +32,31 @@ from app.db.models import (
 from app.db.retention import get_retention_settings
 from app.mdns_filter.engine import EvaluationContext, RuleEngine, RuleSpec
 from app.mdns_filter.event_bus import EventBus
-from app.mdns_filter.packet import build_filtered_packet, parse_mdns_packet
+from app.mdns_filter.packet import (
+    build_filtered_packet,
+    compute_packet_signature,
+    parse_mdns_packet,
+)
 
 logger = logging.getLogger(__name__)
 
 MDNS_IPV4_GROUP = "224.0.0.251"
 MDNS_IPV6_GROUP = "ff02::fb"
 MDNS_PORT = 5353
+_IP_MULTICAST_ALL = getattr(socket, "IP_MULTICAST_ALL", 49)
+_IPV6_MULTICAST_ALL = getattr(socket, "IPV6_MULTICAST_ALL", 29)
+
+
+def _normalize_ip(ip_str: str) -> str:
+    """Normalize an IP string and unwrap IPv4-mapped IPv6 addresses (::ffff:x.x.x.x)."""
+    clean = ip_str.split("%", 1)[0].strip()
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return clean
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return str(addr.ipv4_mapped)
+    return str(addr)
 
 
 def _floor_bucket(ts: datetime, granularity: str) -> datetime:
@@ -254,11 +272,15 @@ class MdnsPolicyReflector:
         network_service: NetworkInterfaceService,
         event_bus: EventBus,
         enable_sockets: bool = True,
+        max_packets_per_second: int = 60,
+        rate_burst: int = 120,
     ) -> None:
         self.session_factory = session_factory
         self.network_service = network_service
         self.event_bus = event_bus
         self.enable_sockets = enable_sockets
+        self._max_packets_per_second = max_packets_per_second
+        self._rate_burst = rate_burst
         self.running = False
         self.socket_status = "Stopped"
         self.active_repeater_count: int = 0
@@ -266,7 +288,13 @@ class MdnsPolicyReflector:
         self._transports_v4: dict[str, asyncio.DatagramTransport] = {}
         self._transports_v6: dict[str, asyncio.DatagramTransport] = {}
         self._local_ips: set[str] = set()
+        self._last_discovered_ips: set[str] = set()
         self._recent_forwarded: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._process_lock = asyncio.Lock()
+        self._rate_buckets: dict[str, deque[float]] = {}
+        self._last_rate_warn: dict[str, float] = {}
+        self._cached_interfaces: list[str] = []
+        self._cached_interfaces_at: float = 0.0
         self._sent_hook: list[tuple[str, bytes]] = []  # populated when sockets disabled (tests)
 
     async def get_enabled_repeaters(self, db: AsyncSession) -> list[InterfaceRepeater]:
@@ -296,8 +324,28 @@ class MdnsPolicyReflector:
         )
         return filter_mode, default_policy
 
+    async def _get_active_interfaces_and_refresh_ips(self) -> list[str]:
+        now = time.monotonic()
+        if (now - self._cached_interfaces_at) < 5.0 and self._cached_interfaces:
+            return list(self._cached_interfaces)
+        interfaces = await self.network_service.list_interfaces()
+        usable = [i for i in interfaces if i.is_usable_for_mdns]
+        discovered = {
+            _normalize_ip(cidr.split("/", 1)[0])
+            for iface in usable
+            for cidr in [*iface.ipv4_addresses, *iface.ipv6_addresses]
+        }
+        if discovered:
+            self._local_ips = (self._local_ips - self._last_discovered_ips) | discovered
+            self._last_discovered_ips = discovered
+        self._cached_interfaces = [i.name for i in usable]
+        self._cached_interfaces_at = now
+        return list(self._cached_interfaces)
+
     async def start(self) -> None:
         await self.stop()
+        self._cached_interfaces = []
+        self._cached_interfaces_at = 0.0
         async with self.session_factory() as db:
             filter_mode, _ = await self.get_policy_settings(db)
             enabled_repeaters = await self.get_enabled_repeaters(db)
@@ -332,10 +380,15 @@ class MdnsPolicyReflector:
         loop = asyncio.get_running_loop()
         interfaces = await self.network_service.list_interfaces()
         usable = [i for i in interfaces if i.is_usable_for_mdns]
-        self._local_ips = set()
-        for iface in usable:
-            for cidr in [*iface.ipv4_addresses, *iface.ipv6_addresses]:
-                self._local_ips.add(cidr.split("/", 1)[0])
+        discovered = {
+            _normalize_ip(cidr.split("/", 1)[0])
+            for iface in usable
+            for cidr in [*iface.ipv4_addresses, *iface.ipv6_addresses]
+        }
+        self._local_ips = discovered
+        self._last_discovered_ips = set(discovered)
+        self._cached_interfaces = [i.name for i in usable]
+        self._cached_interfaces_at = time.monotonic()
 
         bound_count = 0
         for iface in usable:
@@ -354,7 +407,7 @@ class MdnsPolicyReflector:
 
             if iface.ipv6_addresses:
                 try:
-                    sock6 = self._create_ipv6_socket(iface.index)
+                    sock6 = self._create_ipv6_socket(iface.name, iface.index)
                     transport6, _ = await loop.create_datagram_endpoint(
                         lambda name=iface.name: _MulticastInterfaceProtocol(self, name),
                         sock=sock6,
@@ -395,6 +448,8 @@ class MdnsPolicyReflector:
             with contextlib.suppress(OSError):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
+        with contextlib.suppress(OSError):
+            sock.setsockopt(socket.IPPROTO_IP, _IP_MULTICAST_ALL, 0)
         sock.bind(("", MDNS_PORT))
         mreq = struct.pack("=4s4s", socket.inet_aton(MDNS_IPV4_GROUP), socket.inet_aton(local_ip))
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
@@ -404,12 +459,16 @@ class MdnsPolicyReflector:
         sock.setblocking(False)
         return sock
 
-    def _create_ipv6_socket(self, ifindex: int) -> socket.socket:
+    def _create_ipv6_socket(self, iface_name: str, ifindex: int) -> socket.socket:
         sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if hasattr(socket, "SO_REUSEPORT"):
             with contextlib.suppress(OSError):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface_name.encode("ascii"))
+        with contextlib.suppress(OSError):
+            sock.setsockopt(socket.IPPROTO_IPV6, _IPV6_MULTICAST_ALL, 0)
         sock.bind(("::", MDNS_PORT))
         mreq = struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, MDNS_IPV6_GROUP), ifindex)
         sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq)
@@ -419,37 +478,90 @@ class MdnsPolicyReflector:
         sock.setblocking(False)
         return sock
 
-    def _is_loop_packet(self, raw_bytes: bytes, src_iface: str, src_ip: str) -> bool:
-        clean_ip = src_ip.split("%", 1)[0]
-        if clean_ip in self._local_ips:
-            return True
-        now = time.monotonic()
+    def _prune_loop_cache(self, now: float) -> None:
         cutoff = now - 2.0
         while self._recent_forwarded and next(iter(self._recent_forwarded.values())) < cutoff:
             self._recent_forwarded.popitem(last=False)
-        digest = hashlib.sha256(raw_bytes).hexdigest()
-        return (digest, src_iface) in self._recent_forwarded
 
-    def _mark_forwarded(self, payload: bytes, dst_iface: str) -> None:
-        digest = hashlib.sha256(payload).hexdigest()
-        self._recent_forwarded[(digest, dst_iface)] = time.monotonic()
-        while len(self._recent_forwarded) > 2048:
+    def _is_loop_packet(
+        self,
+        raw_bytes: bytes,
+        src_iface: str,
+        src_ip: str,
+        *,
+        semantic_sig: str | None = None,
+    ) -> bool:
+        clean_ip = _normalize_ip(src_ip)
+        if clean_ip in self._local_ips:
+            return True
+        now = time.monotonic()
+        self._prune_loop_cache(now)
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if (digest, src_iface) in self._recent_forwarded:
+            return True
+        if semantic_sig and (semantic_sig, src_iface) in self._recent_forwarded:
+            return True
+        return False
+
+    def _mark_forwarded(
+        self,
+        payload: bytes,
+        dst_iface: str,
+        *,
+        raw_bytes: bytes | None = None,
+        semantic_sig: str | None = None,
+    ) -> None:
+        now = time.monotonic()
+        self._recent_forwarded[(hashlib.sha256(payload).hexdigest(), dst_iface)] = now
+        if raw_bytes is not None:
+            self._recent_forwarded[(hashlib.sha256(raw_bytes).hexdigest(), dst_iface)] = now
+        if semantic_sig:
+            self._recent_forwarded[(semantic_sig, dst_iface)] = now
+        while len(self._recent_forwarded) > 4096:
             self._recent_forwarded.popitem(last=False)
+
+    def _check_rate_limit(self, src_iface: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - 1.0
+        bucket = self._rate_buckets.setdefault(src_iface, deque())
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= self._rate_burst:
+            last_warn = self._last_rate_warn.get(src_iface, 0.0)
+            if now - last_warn >= 10.0:
+                self._last_rate_warn[src_iface] = now
+                logger.warning(
+                    "mDNS flood rate limit reached on %s (%d+ pkts/s); dropping excess packets",
+                    src_iface,
+                    self._rate_burst,
+                )
+            return False
+        bucket.append(now)
+        return True
 
     async def handle_wire_datagram(self, raw_bytes: bytes, src_iface: str, src_ip: str) -> None:
         if self._is_loop_packet(raw_bytes, src_iface, src_ip):
             return
         try:
-            interfaces = await self.network_service.list_interfaces()
-            active_ifaces = [i.name for i in interfaces if i.is_usable_for_mdns]
-            await self.process_packet(raw_bytes, src_iface, src_ip, active_interfaces=active_ifaces)
+            active_ifaces = await self._get_active_interfaces_and_refresh_ips()
+            await self.process_packet(
+                raw_bytes, src_iface, src_ip, active_interfaces=active_ifaces
+            )
         except Exception as exc:
             logger.debug("Failed processing mDNS packet from %s on %s: %s", src_ip, src_iface, exc)
 
-    def _send_to_interface(self, dst_iface: str, payload: bytes, src_ip: str) -> None:
-        self._mark_forwarded(payload, dst_iface)
+    def _send_to_interface(
+        self,
+        dst_iface: str,
+        payload: bytes,
+        src_ip: str,
+        *,
+        raw_bytes: bytes | None = None,
+        semantic_sig: str | None = None,
+    ) -> None:
+        self._mark_forwarded(payload, dst_iface, raw_bytes=raw_bytes, semantic_sig=semantic_sig)
         try:
-            is_v6 = ipaddress.ip_address(src_ip.split("%", 1)[0]).version == 6
+            is_v6 = ipaddress.ip_address(_normalize_ip(src_ip)).version == 6
         except ValueError:
             is_v6 = False
 
@@ -540,172 +652,203 @@ class MdnsPolicyReflector:
         active_interfaces: list[str] | None = None,
     ) -> dict[str, Any]:
         """Parse, evaluate rules, log history/rollups, and forward permitted records."""
-        if self._is_loop_packet(raw_bytes, src_iface, src_ip):
-            return {"ignored_loop": True, "forwarded": {}}
-
-        parsed = parse_mdns_packet(raw_bytes)
-        if active_interfaces is None:
-            interfaces = await self.network_service.list_interfaces()
-            active_interfaces = [i.name for i in interfaces if i.is_usable_for_mdns]
-
         now = utcnow()
         forwarded: dict[str, bytes] = {}
         decisions_summary: list[dict[str, Any]] = []
 
-        async with self.session_factory() as db:
-            filter_mode, default_policy = await self.get_policy_settings(db)
-            await self._ingest_mdns_inventory(db, parsed, src_iface, src_ip)
+        async with self._process_lock:
+            if self._is_loop_packet(raw_bytes, src_iface, src_ip):
+                return {"ignored_loop": True, "forwarded": {}}
 
-            if filter_mode != "policy_reflector":
+            parsed = parse_mdns_packet(raw_bytes)
+            semantic_sig = compute_packet_signature(parsed)
+            if self._is_loop_packet(
+                raw_bytes, src_iface, src_ip, semantic_sig=semantic_sig
+            ):
+                return {"ignored_loop": True, "forwarded": {}}
+
+            if not self._check_rate_limit(src_iface):
                 return {
                     "ignored_loop": False,
-                    "mode": filter_mode,
+                    "rate_limited": True,
                     "forwarded": {},
                     "decisions": [],
                 }
 
-            enabled_repeaters = await self.get_enabled_repeaters(db)
-            target_interfaces = resolve_repeater_targets(
-                enabled_repeaters, src_iface, active_interfaces
-            )
-            if not target_interfaces:
-                return {"ignored_loop": False, "forwarded": {}, "decisions": []}
+            if active_interfaces is None:
+                active_interfaces = await self._get_active_interfaces_and_refresh_ips()
 
-            retention = await get_retention_settings(db)
-            dedup_window = retention["rule_dedup_window_seconds"]
-            rules_stmt = select(FilterRule).order_by(
-                FilterRule.priority.asc(), FilterRule.id.asc()
-            )
-            orm_rules = (await db.execute(rules_stmt)).scalars().all()
-            rule_specs = [RuleSpec.from_orm(r) for r in orm_rules]
+            async with self.session_factory() as db:
+                filter_mode, default_policy = await self.get_policy_settings(db)
+                await self._ingest_mdns_inventory(db, parsed, src_iface, src_ip)
 
-            items = parsed.evaluable_items
-            rule_hits: dict[int, int] = {}
+                if filter_mode != "policy_reflector":
+                    return {
+                        "ignored_loop": False,
+                        "mode": filter_mode,
+                        "forwarded": {},
+                        "decisions": [],
+                    }
 
-            # Group decisions across target interfaces per evaluated item
-            allowed_q_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
-            allowed_a_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
-            blocked_names_by_dst: dict[str, set[str]] = {dst: set() for dst in target_interfaces}
+                enabled_repeaters = await self.get_enabled_repeaters(db)
+                target_interfaces = resolve_repeater_targets(
+                    enabled_repeaters, src_iface, active_interfaces
+                )
+                if not target_interfaces:
+                    return {"ignored_loop": False, "forwarded": {}, "decisions": []}
 
-            for item in items:
-                grouped: dict[
-                    tuple[int | None, str, str, bool],
-                    tuple[list[str], list[RuleSpec]],
-                ] = {}
+                retention = await get_retention_settings(db)
+                dedup_window = retention["rule_dedup_window_seconds"]
+                rules_stmt = select(FilterRule).order_by(
+                    FilterRule.priority.asc(), FilterRule.id.asc()
+                )
+                orm_rules = (await db.execute(rules_stmt)).scalars().all()
+                rule_specs = [RuleSpec.from_orm(r) for r in orm_rules]
 
-                for dst in target_interfaces:
-                    ctx = EvaluationContext(
-                        src_interface=src_iface,
-                        dst_interface=dst,
-                        src_ip=src_ip,
-                        service_type=item.service_type,
-                        instance_name=item.instance_name,
-                        hostname=item.hostname,
-                        record_type=item.record_type,
-                    )
-                    res = RuleEngine.evaluate(rule_specs, default_policy=default_policy, ctx=ctx)
+                items = parsed.evaluable_items
+                rule_hits: dict[int, int] = {}
 
-                    if res.final_action == "allowed":
-                        if item.section == "question":
-                            allowed_q_by_dst[dst].add(item.index)
-                        elif item.section == "answer":
-                            allowed_a_by_dst[dst].add(item.index)
-                    else:
-                        blocked_names_by_dst[dst].add(item.record_name)
-                        if item.target:
-                            blocked_names_by_dst[dst].add(item.target)
+                # Group decisions across target interfaces per evaluated item
+                allowed_q_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
+                allowed_a_by_dst: dict[str, set[int]] = {dst: set() for dst in target_interfaces}
+                blocked_names_by_dst: dict[str, set[str]] = {
+                    dst: set() for dst in target_interfaces
+                }
 
-                    for log_rule in res.logged_rules:
-                        if log_rule.id is not None:
-                            rule_hits[log_rule.id] = rule_hits.get(log_rule.id, 0) + 1
-                        if log_rule.log_matches:
-                            lkey = (log_rule.id, log_rule.name, "logged", False)
-                            dst_list, _ = grouped.setdefault(lkey, ([], []))
+                for item in items:
+                    grouped: dict[
+                        tuple[int | None, str, str, bool],
+                        tuple[list[str], list[RuleSpec]],
+                    ] = {}
+
+                    for dst in target_interfaces:
+                        ctx = EvaluationContext(
+                            src_interface=src_iface,
+                            dst_interface=dst,
+                            src_ip=src_ip,
+                            service_type=item.service_type,
+                            instance_name=item.instance_name,
+                            hostname=item.hostname,
+                            record_type=item.record_type,
+                        )
+                        res = RuleEngine.evaluate(
+                            rule_specs, default_policy=default_policy, ctx=ctx
+                        )
+
+                        if res.final_action == "allowed":
+                            if item.section == "question":
+                                allowed_q_by_dst[dst].add(item.index)
+                            elif item.section == "answer":
+                                allowed_a_by_dst[dst].add(item.index)
+                        else:
+                            blocked_names_by_dst[dst].add(item.record_name)
+                            if item.target:
+                                blocked_names_by_dst[dst].add(item.target)
+
+                        for log_rule in res.logged_rules:
+                            if log_rule.id is not None:
+                                rule_hits[log_rule.id] = rule_hits.get(log_rule.id, 0) + 1
+                            if log_rule.log_matches:
+                                lkey = (log_rule.id, log_rule.name, "logged", False)
+                                dst_list, _ = grouped.setdefault(lkey, ([], []))
+                                dst_list.append(dst)
+
+                        rule_id = res.matched_rule.id if res.matched_rule else None
+                        rule_name = (
+                            res.matched_rule.name
+                            if res.matched_rule
+                            else f"Default Policy ({default_policy.upper()})"
+                        )
+                        if rule_id is not None:
+                            rule_hits[rule_id] = rule_hits.get(rule_id, 0) + 1
+
+                        should_log = (
+                            res.matched_rule.log_matches
+                            if res.matched_rule is not None
+                            else True
+                        )
+                        if should_log:
+                            key = (
+                                rule_id,
+                                rule_name,
+                                res.final_action,
+                                res.matched_default_policy,
+                            )
+                            dst_list, _ = grouped.setdefault(key, ([], []))
                             dst_list.append(dst)
 
-                    rule_id = res.matched_rule.id if res.matched_rule else None
-                    rule_name = (
-                        res.matched_rule.name
-                        if res.matched_rule
-                        else f"Default Policy ({default_policy.upper()})"
-                    )
-                    if rule_id is not None:
-                        rule_hits[rule_id] = rule_hits.get(rule_id, 0) + 1
+                    # Persist grouped rule_history & rollups
+                    for (r_id, r_name, act, is_default), (dst_ifaces, _) in grouped.items():
+                        await record_rule_history_coalesced(
+                            db,
+                            timestamp=now,
+                            rule_id=r_id,
+                            rule_name=r_name,
+                            action=act,
+                            matched_default_policy=is_default,
+                            src_interface=src_iface,
+                            dst_interfaces=dst_ifaces,
+                            src_ip=src_ip,
+                            packet_type=parsed.packet_type,
+                            service_type=item.service_type,
+                            record_name=item.record_name,
+                            record_type=item.record_type,
+                            dedup_window_seconds=dedup_window,
+                            details={
+                                "instance_name": item.instance_name,
+                                "hostname": item.hostname,
+                                "port": item.port,
+                            },
+                        )
+                        decisions_summary.append(
+                            {
+                                "rule_id": r_id,
+                                "rule_name": r_name,
+                                "action": act,
+                                "matched_default_policy": is_default,
+                                "src_interface": src_iface,
+                                "dst_interfaces": sorted(dst_ifaces),
+                                "src_ip": src_ip,
+                                "service_type": item.service_type,
+                                "record_name": item.record_name,
+                                "record_type": item.record_type,
+                            }
+                        )
+                        await upsert_metrics_rollup(
+                            db,
+                            timestamp=now,
+                            interface=src_iface,
+                            service_type=item.service_type,
+                            packet_type=parsed.packet_type,
+                            action=act,
+                        )
 
-                    should_log = (
-                        res.matched_rule.log_matches if res.matched_rule is not None else True
-                    )
-                    if should_log:
-                        key = (rule_id, rule_name, res.final_action, res.matched_default_policy)
-                        dst_list, _ = grouped.setdefault(key, ([], []))
-                        dst_list.append(dst)
-
-                # Persist grouped rule_history & rollups
-                for (r_id, r_name, act, is_default), (dst_ifaces, _) in grouped.items():
-                    await record_rule_history_coalesced(
-                        db,
-                        timestamp=now,
-                        rule_id=r_id,
-                        rule_name=r_name,
-                        action=act,
-                        matched_default_policy=is_default,
-                        src_interface=src_iface,
-                        dst_interfaces=dst_ifaces,
-                        src_ip=src_ip,
-                        packet_type=parsed.packet_type,
-                        service_type=item.service_type,
-                        record_name=item.record_name,
-                        record_type=item.record_type,
-                        dedup_window_seconds=dedup_window,
-                        details={
-                            "instance_name": item.instance_name,
-                            "hostname": item.hostname,
-                            "port": item.port,
-                        },
-                    )
-                    decisions_summary.append(
-                        {
-                            "rule_id": r_id,
-                            "rule_name": r_name,
-                            "action": act,
-                            "matched_default_policy": is_default,
-                            "src_interface": src_iface,
-                            "dst_interfaces": sorted(dst_ifaces),
-                            "src_ip": src_ip,
-                            "service_type": item.service_type,
-                            "record_name": item.record_name,
-                            "record_type": item.record_type,
-                        }
-                    )
-                    await upsert_metrics_rollup(
-                        db,
-                        timestamp=now,
-                        interface=src_iface,
-                        service_type=item.service_type,
-                        packet_type=parsed.packet_type,
-                        action=act,
+                for r_id, inc in rule_hits.items():
+                    await db.execute(
+                        update(FilterRule)
+                        .where(FilterRule.id == r_id)
+                        .values(hit_count=FilterRule.hit_count + inc, last_hit_at=now)
                     )
 
-            for r_id, inc in rule_hits.items():
-                await db.execute(
-                    update(FilterRule)
-                    .where(FilterRule.id == r_id)
-                    .values(hit_count=FilterRule.hit_count + inc, last_hit_at=now)
+                await db.commit()
+
+            # Forward permitted packets per destination interface before releasing lock
+            for dst in target_interfaces:
+                payload = build_filtered_packet(
+                    parsed,
+                    allowed_question_indices=allowed_q_by_dst[dst],
+                    allowed_answer_indices=allowed_a_by_dst[dst],
+                    blocked_names_or_targets=blocked_names_by_dst[dst],
                 )
-
-            await db.commit()
-
-        # Forward permitted packets per destination interface
-        for dst in target_interfaces:
-            payload = build_filtered_packet(
-                parsed,
-                allowed_question_indices=allowed_q_by_dst[dst],
-                allowed_answer_indices=allowed_a_by_dst[dst],
-                blocked_names_or_targets=blocked_names_by_dst[dst],
-            )
-            if payload is not None:
-                forwarded[dst] = payload
-                self._send_to_interface(dst, payload, src_ip)
+                if payload is not None:
+                    forwarded[dst] = payload
+                    self._send_to_interface(
+                        dst,
+                        payload,
+                        src_ip,
+                        raw_bytes=raw_bytes,
+                        semantic_sig=semantic_sig,
+                    )
 
         for dec in decisions_summary:
             await self.event_bus.publish(
