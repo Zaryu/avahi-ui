@@ -333,7 +333,7 @@ class AvahiStaticManager:
         return records
 
     def save_hosts(self, entries: list[dict[str, str]]) -> list[dict[str, str]]:
-        validated_lines = ["# Managed by Avahi-UI"]
+        validated_lines = ["# Managed by ZeroGate"]
         for item in entries:
             raw_ip = str(item.get("ip", "")).strip()
             raw_host = str(item.get("hostname", "")).strip()

@@ -12,24 +12,46 @@ from typing import Literal
 
 from cryptography.fernet import Fernet
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 
 class Settings(BaseSettings):
-    """Runtime settings loaded from environment variables (prefix AVAHI_UI_)."""
+    """Runtime settings loaded from environment variables (prefix ZEROGATE_, fallback AVAHI_UI_)."""
 
     model_config = SettingsConfigDict(
-        env_prefix="AVAHI_UI_",
+        env_prefix="ZEROGATE_",
         env_file=None,
         extra="ignore",
     )
 
-    # Default bind inside isolated LXC container; overridable via AVAHI_UI_HOST
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            env_settings,
+            EnvSettingsSource(settings_cls, env_prefix="AVAHI_UI_"),
+            dotenv_settings,
+            file_secret_settings,
+        )
+
+    # Default bind inside isolated LXC container; overridable via ZEROGATE_HOST
     host: str = "0.0.0.0"  # nosec B104
     port: int = 8080
     web_interfaces: str = ""
-    data_dir: Path = Field(default=Path("/var/lib/avahi-ui"))
-    config_dir: Path = Field(default=Path("/etc/avahi-ui"))
+    data_dir: Path = Field(default=Path("/var/lib/zerogate"))
+    config_dir: Path = Field(default=Path("/etc/zerogate"))
     avahi_dir: Path = Field(default=Path("/etc/avahi"))
     static_dir: Path | None = None
     db_url: str | None = None
@@ -49,7 +71,7 @@ class Settings(BaseSettings):
 
     @property
     def resolved_db_path(self) -> Path:
-        return self.data_dir / "avahi-ui.db"
+        return self.data_dir / "zerogate.db"
 
     @property
     def resolved_db_url(self) -> str:

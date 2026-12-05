@@ -210,7 +210,7 @@ export function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "avahi-ui-backup-redacted.json";
+    a.download = "zerogate-backup-redacted.json";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -241,7 +241,7 @@ export function SettingsPage() {
         }, 1200);
       } else if (res.restart_required) {
         setNotice(
-          "Web UI interface settings saved. Restart the avahi-ui service to apply the new interface bindings."
+          "Web UI interface settings saved. Restart the zerogate service to apply the new interface bindings."
         );
         void qc.invalidateQueries({ queryKey: ["web-ui-settings"] });
       } else {
@@ -559,7 +559,7 @@ export function SettingsPage() {
                 Web UI & API Network Interface Binding
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Restrict which network interface(s) accept HTTP connections to Avahi-UI. Enforced at
+                Restrict which network interface(s) accept HTTP connections to ZeroGate. Enforced at
                 the Linux socket layer via <code className="font-mono">SO_BINDTODEVICE</code> so
                 management access is not exposed on untrusted VLANs (such as IoT or Guest).
               </p>
@@ -580,7 +580,7 @@ export function SettingsPage() {
                   Accept Web UI connections on every interface in the container
                   {webUiQ.data?.env_host &&
                   !["", "0.0.0.0", "::"].includes(webUiQ.data.env_host)
-                    ? ` (scoped by AVAHI_UI_HOST=${webUiQ.data.env_host})`
+                    ? ` (scoped by ZEROGATE_HOST=${webUiQ.data.env_host})`
                     : "."}
                 </div>
               </button>
@@ -723,7 +723,7 @@ export function SettingsPage() {
                         <span className="font-mono">{currentReqIface}</span> and immediately drop
                         your current browser session. To recover from the LXC console, run{" "}
                         <code className="font-mono break-all">
-                          avahi-ui-ctl reset-web-interface &amp;&amp; systemctl restart avahi-ui
+                          zerogate-ctl reset-web-interface &amp;&amp; systemctl restart zerogate
                         </code>
                         .
                       </p>
@@ -754,7 +754,7 @@ export function SettingsPage() {
               your Proxmox LXC shell:
             </p>
             <code className="block rounded bg-slate-100 dark:bg-slate-950 px-3 py-2 font-mono text-[11px] text-slate-800 dark:text-slate-200 overflow-x-auto break-all">
-              avahi-ui-ctl reset-web-interface &amp;&amp; systemctl restart avahi-ui
+              zerogate-ctl reset-web-interface &amp;&amp; systemctl restart zerogate
             </code>
           </div>
         </div>
@@ -818,7 +818,7 @@ export function SettingsPage() {
               <input
                 value={oidcIssuer}
                 onChange={(e) => setOidcIssuer(e.target.value)}
-                placeholder="https://auth.example.internal/application/o/avahi-ui/"
+                placeholder="https://auth.example.internal/realms/homelab"
                 className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
               />
               <button
@@ -892,7 +892,7 @@ export function SettingsPage() {
               <input
                 value={adminGroups}
                 onChange={(e) => setAdminGroups(e.target.value)}
-                placeholder="avahi-admins"
+                placeholder="zerogate-admins"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
               />
             </div>
@@ -901,7 +901,7 @@ export function SettingsPage() {
               <input
                 value={viewerGroups}
                 onChange={(e) => setViewerGroups(e.target.value)}
-                placeholder="avahi-viewers"
+                placeholder="zerogate-viewers"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
               />
             </div>
@@ -926,7 +926,7 @@ export function SettingsPage() {
               />
               <span className="break-words">
                 Disable local password login (requires verified OIDC admin login; recoverable via{" "}
-                <code className="font-mono text-xs break-all">avahi-ui-ctl enable-local-auth</code>)
+                <code className="font-mono text-xs break-all">zerogate-ctl enable-local-auth</code>)
               </span>
             </label>
           </div>

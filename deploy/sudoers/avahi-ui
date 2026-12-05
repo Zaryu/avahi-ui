@@ -1,2 +1,0 @@
-# Optional least-privilege sudoers fallback if Polkit is not used
-avahi-ui ALL=(root) NOPASSWD: /usr/bin/systemctl start avahi-daemon, /usr/bin/systemctl stop avahi-daemon, /usr/bin/systemctl restart avahi-daemon, /usr/bin/systemctl reload avahi-daemon

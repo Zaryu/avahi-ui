@@ -58,9 +58,9 @@ export function Layout() {
             <Radio className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight">Avahi-UI</div>
+            <div className="text-sm font-bold tracking-tight">ZeroGate</div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Debian 13 mDNS Gateway
+              mDNS Repeater Firewall
             </div>
           </div>
         </div>
@@ -191,7 +191,7 @@ export function Layout() {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="font-semibold text-sm">Avahi-UI</span>
+          <span className="font-semibold text-sm">ZeroGate</span>
           <button
             type="button"
             aria-label="Toggle theme"

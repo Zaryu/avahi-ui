@@ -94,7 +94,7 @@ def create_app(
     oidc_transport: httpx.AsyncBaseTransport | None = None,
     web_ui_controller: WebUiServerController | None = None,
 ) -> FastAPI:
-    """Create and configure the Avahi-UI FastAPI application."""
+    """Create and configure the ZeroGate FastAPI application."""
     cfg = settings or get_settings()
 
     @asynccontextmanager
@@ -149,7 +149,7 @@ def create_app(
         await _seed_defaults(app, cfg, secret_box)
         await avahi_browser.start()
         await reflector.start()
-        prune_task = asyncio.create_task(_retention_loop(app), name="avahi-ui-retention")
+        prune_task = asyncio.create_task(_retention_loop(app), name="zerogate-retention")
 
         try:
             yield
@@ -163,7 +163,7 @@ def create_app(
             await engine.dispose()
 
     app = FastAPI(
-        title="Avahi-UI",
+        title="ZeroGate",
         version="0.1.0",
         lifespan=lifespan,
         docs_url="/api/docs",

@@ -1,7 +1,7 @@
-# Optional Caddy HTTPS reverse proxy for Avahi-UI
-# Copy to /etc/caddy/Caddyfile and replace avahi-ui.lan.internal with your hostname.
+# Optional Caddy HTTPS reverse proxy for ZeroGate
+# Copy to /etc/caddy/Caddyfile and replace zerogate.lan.internal with your hostname.
 
-avahi-ui.lan.internal {
+zerogate.lan.internal {
     tls internal
 
     reverse_proxy 127.0.0.1:8080 {

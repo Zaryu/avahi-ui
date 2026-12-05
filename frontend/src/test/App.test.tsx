@@ -37,11 +37,11 @@ vi.mock("../hooks/useAuth", () => ({
   useAuth: mockUseAuth,
 }));
 
-describe("Avahi-UI Frontend Components", () => {
+describe("ZeroGate Frontend Components", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     mockUseAuth.mockImplementation(defaultAuthState);
-    document.cookie = "avahi_ui_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    document.cookie = "zerogate_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   });
 
   it("renders action and repeat badges cleanly", () => {
@@ -70,8 +70,8 @@ describe("Avahi-UI Frontend Components", () => {
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
   });
 
-  it("injects X-CSRF-Token from avahi_ui_csrf cookie on mutating apiFetch requests", async () => {
-    document.cookie = "avahi_ui_csrf=ephemeral-csrf-test-val; path=/";
+  it("injects X-CSRF-Token from zerogate_csrf cookie on mutating apiFetch requests", async () => {
+    document.cookie = "zerogate_csrf=ephemeral-csrf-test-val; path=/";
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {
         status: 200,

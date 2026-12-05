@@ -39,9 +39,9 @@ export function LoginPage() {
             <Radio className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold">Avahi-UI</h1>
+            <h1 className="text-xl font-bold">ZeroGate</h1>
             <p className="text-xs text-slate-400">
-              Sign in to manage mDNS & filter policies
+              Sign in to manage mDNS repeaters & firewall rules
             </p>
           </div>
         </div>

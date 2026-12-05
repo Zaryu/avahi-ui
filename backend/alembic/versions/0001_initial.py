@@ -1,4 +1,4 @@
-"""Initial schema for Avahi-UI.
+"""Initial schema for ZeroGate.
 
 Revision ID: 0001_initial
 Revises:

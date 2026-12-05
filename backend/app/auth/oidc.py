@@ -26,7 +26,7 @@ from app.db.database import utcnow
 from app.db.models import OidcProvider, User
 
 logger = logging.getLogger(__name__)
-OIDC_TX_COOKIE_NAME = "avahi_ui_oidc_tx"
+OIDC_TX_COOKIE_NAME = "zerogate_oidc_tx"
 
 
 def _b64url(data: bytes) -> str:

@@ -1,19 +1,19 @@
 [Unit]
-Description=Avahi-UI mDNS Management & Policy Reflector Web Console
-Documentation=https://github.com/Zaryu/avahi-ui
+Description=ZeroGate — Cross-VLAN mDNS Repeater Firewall & Web Console
+Documentation=https://github.com/Zaryu/zerogate
 After=network-online.target dbus.service avahi-daemon.service
 Wants=network-online.target avahi-daemon.service
 
 [Service]
 Type=simple
-User=avahi-ui
-Group=avahi-ui
-WorkingDirectory=/opt/avahi-ui/backend
+User=zerogate
+Group=zerogate
+WorkingDirectory=/opt/zerogate/backend
 Environment="PYTHONUNBUFFERED=1"
-Environment="AVAHI_UI_HOST=0.0.0.0"
-Environment="AVAHI_UI_PORT=8080"
-EnvironmentFile=-/etc/avahi-ui/config.env
-ExecStart=/opt/avahi-ui/venv/bin/python -m app.server
+Environment="ZEROGATE_HOST=0.0.0.0"
+Environment="ZEROGATE_PORT=8080"
+EnvironmentFile=-/etc/zerogate/config.env
+ExecStart=/opt/zerogate/venv/bin/python -m app.server
 Restart=on-failure
 RestartSec=3
 
@@ -31,7 +31,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/avahi-ui /etc/avahi /etc/avahi-ui
+ReadWritePaths=/var/lib/zerogate /etc/avahi /etc/zerogate
 
 [Install]
 WantedBy=multi-user.target

@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 export function useTheme() {
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     if (typeof window !== "undefined") {
-      const saved = window.localStorage.getItem("avahi-ui-theme");
+      const saved =
+        window.localStorage.getItem("zerogate-theme") ||
+        window.localStorage.getItem("avahi-ui-theme");
       if (saved === "light" || saved === "dark") return saved;
     }
     return "dark";
@@ -16,7 +18,7 @@ export function useTheme() {
     } else {
       root.classList.remove("dark");
     }
-    window.localStorage.setItem("avahi-ui-theme", theme);
+    window.localStorage.setItem("zerogate-theme", theme);
   }, [theme]);
 
   return {

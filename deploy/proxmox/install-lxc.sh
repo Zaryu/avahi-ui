@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent Debian 13 (Trixie) LXC installer for Avahi-UI
-# Usage: sudo ./deploy/proxmox/install-lxc.sh [--port 8080] [--with-caddy] [--domain avahi-ui.local] [--source-dir /path/to/repo] [--repo URL]
+# Idempotent Debian 13 (Trixie) LXC installer for ZeroGate
+# Usage: sudo ./deploy/proxmox/install-lxc.sh [--port 8080] [--with-caddy] [--domain zerogate.local] [--source-dir /path/to/repo] [--repo URL]
 
 PORT="8080"
 WITH_CADDY=0
-DOMAIN="avahi-ui.local"
+DOMAIN="zerogate.local"
 if [ -n "${BASH_SOURCE[0]:-}" ]; then
   SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   DEFAULT_SOURCE=$(cd "$SCRIPT_DIR/../.." && pwd)
@@ -15,10 +15,10 @@ else
 fi
 SOURCE_DIR="$DEFAULT_SOURCE"
 REPO_URL=""
-INSTALL_DIR="/opt/avahi-ui"
-CONFIG_DIR="/etc/avahi-ui"
-DATA_DIR="/var/lib/avahi-ui"
-APP_USER="avahi-ui"
+INSTALL_DIR="/opt/zerogate"
+CONFIG_DIR="/etc/zerogate"
+DATA_DIR="/var/lib/zerogate"
+APP_USER="zerogate"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -85,11 +85,42 @@ if ! id -u "$APP_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin --user-group "$APP_USER"
 fi
 
+# Seamless migration from legacy Avahi-UI installation if present
+if { [ -d /opt/avahi-ui ] || [ -d /etc/avahi-ui ] || [ -d /var/lib/avahi-ui ]; } && [ ! -d "$INSTALL_DIR" ]; then
+  echo "Detected legacy Avahi-UI installation — migrating state and config to ZeroGate..."
+  systemctl disable --now avahi-ui >/dev/null 2>&1 || true
+
+  if [ -d /etc/avahi-ui ] && [ ! -e "$CONFIG_DIR" ]; then
+    mv /etc/avahi-ui "$CONFIG_DIR"
+    if [ -f "$CONFIG_DIR/config.env" ]; then
+      sed -i \
+        -e 's/^AVAHI_UI_/ZEROGATE_/g' \
+        -e 's|/var/lib/avahi-ui|/var/lib/zerogate|g' \
+        -e 's|/etc/avahi-ui|/etc/zerogate|g' \
+        "$CONFIG_DIR/config.env"
+    fi
+  fi
+
+  if [ -d /var/lib/avahi-ui ] && [ ! -e "$DATA_DIR" ]; then
+    mv /var/lib/avahi-ui "$DATA_DIR"
+    for suffix in "" "-wal" "-shm"; do
+      if [ -f "$DATA_DIR/avahi-ui.db${suffix}" ] && [ ! -e "$DATA_DIR/zerogate.db${suffix}" ]; then
+        mv "$DATA_DIR/avahi-ui.db${suffix}" "$DATA_DIR/zerogate.db${suffix}"
+      fi
+    done
+  fi
+
+  rm -f /etc/systemd/system/avahi-ui.service \
+        /etc/polkit-1/rules.d/50-avahi-ui.rules \
+        /usr/local/bin/avahi-ui-ctl
+  rm -rf /opt/avahi-ui
+fi
+
 mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$DATA_DIR/backups" /etc/avahi/services
 chown -R "$APP_USER:$APP_USER" "$CONFIG_DIR" "$DATA_DIR"
 chmod 750 "$CONFIG_DIR" "$DATA_DIR" "$DATA_DIR/backups"
 
-# Allow avahi-ui user to manage /etc/avahi files atomically while keeping avahi-daemon readable
+# Allow zerogate user to manage /etc/avahi files atomically while keeping avahi-daemon readable
 chgrp -R "$APP_USER" /etc/avahi
 chmod 775 /etc/avahi /etc/avahi/services
 [ -f /etc/avahi/avahi-daemon.conf ] && chmod 664 /etc/avahi/avahi-daemon.conf
@@ -97,10 +128,11 @@ chmod 775 /etc/avahi /etc/avahi/services
 
 echo "[3/7] Syncing application source into $INSTALL_DIR..."
 if [ -z "$REPO_URL" ] && { [ -z "$SOURCE_DIR" ] || [ ! -f "$SOURCE_DIR/backend/app/main.py" ]; }; then
-  REPO_URL="https://github.com/Zaryu/avahi-ui.git"
+  REPO_URL="https://github.com/Zaryu/zerogate.git"
 fi
 if [ -n "$REPO_URL" ]; then
   if [ -d "$INSTALL_DIR/.git" ]; then
+    git -C "$INSTALL_DIR" remote set-url origin "$REPO_URL"
     git -C "$INSTALL_DIR" pull --ff-only
   else
     rm -rf "$INSTALL_DIR"
@@ -127,7 +159,7 @@ echo "[5/7] Setting up Python virtualenv and backend..."
 python3 -m venv "$INSTALL_DIR/venv"
 "$INSTALL_DIR/venv/bin/pip" install --upgrade pip
 "$INSTALL_DIR/venv/bin/pip" install "$INSTALL_DIR/backend"
-ln -sf "$INSTALL_DIR/venv/bin/avahi-ui-ctl" /usr/local/bin/avahi-ui-ctl
+ln -sf "$INSTALL_DIR/venv/bin/zerogate-ctl" /usr/local/bin/zerogate-ctl
 chown -R "$APP_USER:$APP_USER" "$INSTALL_DIR"
 
 echo "[6/7] Installing config, Polkit rule, and systemd unit..."
@@ -139,22 +171,22 @@ if [ ! -f "$CONFIG_DIR/config.env" ]; then
     TRUST_PROXY="true"
   fi
   cat > "$CONFIG_DIR/config.env" <<EOF
-AVAHI_UI_HOST=$BIND_HOST
-AVAHI_UI_PORT=$PORT
-AVAHI_UI_DATA_DIR=$DATA_DIR
-AVAHI_UI_CONFIG_DIR=$CONFIG_DIR
-AVAHI_UI_AVAHI_DIR=/etc/avahi
-AVAHI_UI_TRUST_PROXY_HEADERS=$TRUST_PROXY
-AVAHI_UI_COOKIE_SECURE=auto
-AVAHI_UI_ENABLE_REFLECTOR_SOCKETS=true
-AVAHI_UI_LOG_LEVEL=INFO
+ZEROGATE_HOST=$BIND_HOST
+ZEROGATE_PORT=$PORT
+ZEROGATE_DATA_DIR=$DATA_DIR
+ZEROGATE_CONFIG_DIR=$CONFIG_DIR
+ZEROGATE_AVAHI_DIR=/etc/avahi
+ZEROGATE_TRUST_PROXY_HEADERS=$TRUST_PROXY
+ZEROGATE_COOKIE_SECURE=auto
+ZEROGATE_ENABLE_REFLECTOR_SOCKETS=true
+ZEROGATE_LOG_LEVEL=INFO
 EOF
   chown "$APP_USER:$APP_USER" "$CONFIG_DIR/config.env"
   chmod 640 "$CONFIG_DIR/config.env"
 fi
 
-# Run initial config/key check as avahi-ui user
-if [ ! -f "$DATA_DIR/avahi-ui.db" ]; then
+# Run initial config/key check as zerogate user
+if [ ! -f "$DATA_DIR/zerogate.db" ]; then
   # Fresh install: ensure avahi-daemon does not reflect mDNS by default
   python3 - <<'PY'
 import configparser
@@ -175,10 +207,10 @@ PY
   chgrp "$APP_USER" /etc/avahi/avahi-daemon.conf
   chmod 664 /etc/avahi/avahi-daemon.conf
 fi
-su -s /bin/sh "$APP_USER" -c "set -a; . '$CONFIG_DIR/config.env'; set +a; '$INSTALL_DIR/venv/bin/avahi-ui-ctl' check-config"
+su -s /bin/sh "$APP_USER" -c "set -a; . '$CONFIG_DIR/config.env'; set +a; '$INSTALL_DIR/venv/bin/zerogate-ctl' check-config"
 
-install -Dm 644 "$INSTALL_DIR/deploy/polkit/50-avahi-ui.rules" /etc/polkit-1/rules.d/50-avahi-ui.rules
-install -Dm 644 "$INSTALL_DIR/deploy/systemd/avahi-ui.service" /etc/systemd/system/avahi-ui.service
+install -Dm 644 "$INSTALL_DIR/deploy/polkit/50-zerogate.rules" /etc/polkit-1/rules.d/50-zerogate.rules
+install -Dm 644 "$INSTALL_DIR/deploy/systemd/zerogate.service" /etc/systemd/system/zerogate.service
 
 if [ "$WITH_CADDY" -eq 1 ]; then
   cat > /etc/caddy/Caddyfile <<EOF
@@ -196,14 +228,14 @@ EOF
   systemctl reload caddy
 fi
 
-echo "[7/7] Enabling and starting avahi-daemon & avahi-ui..."
+echo "[7/7] Enabling and starting avahi-daemon & zerogate..."
 systemctl daemon-reload
-systemctl enable --now dbus avahi-daemon avahi-ui
-systemctl restart avahi-ui
+systemctl enable --now dbus avahi-daemon zerogate
+systemctl restart zerogate
 
 echo ""
 echo "============================================================"
-echo "Avahi-UI installation complete!"
+echo "ZeroGate installation complete!"
 if [ "$WITH_CADDY" -eq 1 ]; then
   echo "Web UI URL: https://$DOMAIN"
 else

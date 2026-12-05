@@ -1,4 +1,4 @@
-# Avahi-UI — Architecture & Implementation Plan
+# ZeroGate — Architecture & Implementation Plan
 
 A lightweight, secure Web UI for managing **Avahi mDNS**, cross-VLAN **mDNS filtering & rules**, **mDNS & rule enforcement history**, and **Password + OIDC authentication**, purpose-built to run inside an unprivileged **Debian 13 (Trixie) LXC container on Proxmox VE**.
 
@@ -10,7 +10,7 @@ A lightweight, secure Web UI for managing **Avahi mDNS**, cross-VLAN **mDNS filt
 - **Tech stack**:
   - **Backend**: Python 3.13 + **FastAPI** + Uvicorn (`httptools` / `uvloop`) *(note: `fasthttp` is a Go library; FastAPI + Uvicorn is the high-performance async Python equivalent with OpenAPI, Pydantic v2 validation, and SSE/WebSocket streaming)*.
   - **Frontend**: React + TypeScript (strict mode) + Vite + Tailwind CSS + TanStack Query + Recharts + `@dnd-kit`.
-  - **Storage**: Embedded SQLite in WAL mode (`/var/lib/avahi-ui/avahi-ui.db`) — zero external database required inside the LXC.
+  - **Storage**: Embedded SQLite in WAL mode (`/var/lib/zerogate/zerogate.db`) — zero external database required inside the LXC.
 - **Core features**:
   1. **Manage mDNS** — `avahi-daemon` service control, `avahi-daemon.conf` visual editor with diff & rollback, LXC network interface/VLAN discovery, static `/etc/avahi/services/*.service` & `/etc/avahi/hosts` management, and live mDNS service browser.
   2. **mDNS Filtering & Rule Management** — Ordered allow/block/log rules across interfaces/VLANs, source CIDRs, service types, instance names, hostnames, and record types, plus a Rule Simulator.
@@ -29,14 +29,14 @@ flowchart TB
     Proxy["Optional Reverse Proxy / TLS (Caddy / Traefik / Nginx)"]
 
     subgraph LXC["Proxmox VE — Debian 13 (Trixie) LXC Container"]
-        API["FastAPI Backend + Static SPA (avahi-ui.service)"]
+        API["FastAPI Backend + Static SPA (zerogate.service)"]
         Auth["Auth Module (Argon2id + Sessions + OIDC PKCE/JWKS)"]
         AvahiMgr["Avahi Manager (conf, services, hosts, systemd, D-Bus)"]
         FilterEngine["mDNS Policy Reflector & Rule Engine (asyncio UDP 5353)"]
         DB[("SQLite WAL DB\n(rules, mdns_history,\nrule_history, rollups, users)")]
-        Secrets["/etc/avahi-ui/master.key (0600)\nRuntime config outside repo"]
+        Secrets["/etc/zerogate/master.key (0600)\nRuntime config outside repo"]
         AvahiD["avahi-daemon 0.8-16\n(/etc/avahi/* + D-Bus)"]
-        NFT["Optional nftables\n(table inet avahi_ui)"]
+        NFT["Optional nftables\n(table inet zerogate)"]
     end
 
     VLANs["Proxmox Bridges / VLAN vNICs\n(eth0: LAN, eth1: IoT, eth2: Guest, ...)"]
@@ -63,12 +63,12 @@ Debian 13 ships `avahi-daemon 0.8-16`, which natively supports `[reflector] refl
 - Filter by source IP/CIDR, hostname glob/regex, or record type, or
 - Emit **per-rule Allowed/Blocked history logs**.
 
-To satisfy all requirements honestly without packet reflection loops, Avahi-UI implements **two mutually exclusive reflection modes**:
+To satisfy all requirements honestly without packet reflection loops, ZeroGate implements **two mutually exclusive reflection modes**:
 
 1. **Mode A — Policy Reflector Engine (Default, Recommended)**
    - `avahi-daemon` runs with `[reflector] enable-reflector=no` so it continues handling local publishing (`/etc/avahi/services/*.service`, `/etc/avahi/hosts`) and D-Bus browsing without ever double-reflecting packets.
-   - Avahi-UI's asyncio **mDNS Policy Reflector** binds per-interface multicast sockets (`224.0.0.251:5353` IPv4 and `[ff02::fb]:5353` IPv6 with `SO_REUSEADDR`/`SO_REUSEPORT` and `IP_MULTICAST_LOOP=0`), parses RFC 6762 DNS wire messages (`dnslib`), evaluates the ordered Rule Chain per `(source_interface → target_interface)`, drops blocked records/queries, forwards permitted records (with companion SRV/TXT/A/AAAA records and a short-window packet-hash loop-prevention cache), and records every decision into `rule_history` and metrics rollups.
-   - Optional **kernel `nftables` layer** (`table inet avahi_ui` only, never touching other tables) can hard-drop abusive mDNS flooding IPs/CIDRs at ingress when `CAP_NET_ADMIN` is available in the LXC.
+   - ZeroGate's asyncio **mDNS Policy Reflector** binds per-interface multicast sockets (`224.0.0.251:5353` IPv4 and `[ff02::fb]:5353` IPv6 with `SO_REUSEADDR` and `IP_MULTICAST_LOOP=0`), parses RFC 6762 DNS wire messages (`dnslib`), evaluates the ordered Rule Chain per `(source_interface → target_interface)`, drops blocked records/queries, forwards permitted records (with companion SRV/TXT/A/AAAA records and a short-window packet-hash loop-prevention cache), and records every decision into `rule_history` and metrics rollups.
+   - Optional **kernel `nftables` layer** (`table inet zerogate` only, never touching other tables) can hard-drop abusive mDNS flooding IPs/CIDRs at ingress when `CAP_NET_ADMIN` is available in the LXC.
 
 2. **Mode B — Native Avahi Reflector Mode (Simple Passthrough)**
    - Enables `[reflector] enable-reflector=yes` in `/etc/avahi/avahi-daemon.conf` and disables the Python reflector.
@@ -96,11 +96,11 @@ Every commit, push, PR, and runtime component will be protected by **six layers*
 5. **GitHub Actions CI Security Gate (`.github/workflows/security.yml`)**:
    - Full-history (`fetch-depth: 0`) `gitleaks/gitleaks-action` + `trufflesecurity/trufflehog` on every push and PR.
    - `bandit` + `pip-audit` (Python security & CVE audit), `npm audit` + strict TypeScript check (Frontend), `shellcheck` (LXC scripts).
-   - Recommended GitHub repo setting: enable **GitHub Secret Scanning** and **Push Protection** on `Zaryu/avahi-ui`.
+   - Recommended GitHub repo setting: enable **GitHub Secret Scanning** and **Push Protection** on `Zaryu/zerogate`.
 6. **Application-Level Secret Hygiene**:
    - Zero hardcoded passwords, tokens, or default signing keys in code or tests (tests generate ephemeral random values at runtime).
-   - Runtime secrets live strictly in `/etc/avahi-ui/` (`chmod 600`, root/`avahi-ui` owned).
-   - OIDC `client_secret` encrypted at rest with Fernet key (`/etc/avahi-ui/master.key`), write-only in UI/API (GET endpoints return `has_client_secret: boolean`, never plaintext).
+   - Runtime secrets live strictly in `/etc/zerogate/` (`chmod 600`, root/`zerogate` owned).
+   - OIDC `client_secret` encrypted at rest with Fernet key (`/etc/zerogate/master.key`), write-only in UI/API (GET endpoints return `has_client_secret: boolean`, never plaintext).
    - Structured log redaction middleware stripping `Authorization`, `Cookie`, `Set-Cookie`, `password`, `client_secret`, `id_token`, `access_token`, and `refresh_token`.
    - `.env.example` contains placeholder strings (`CHANGE_ME_*`) only.
 
@@ -156,7 +156,7 @@ Every commit, push, PR, and runtime component will be protected by **six layers*
   - `viewer`: Read-only access (dashboard, mDNS browser/history, rules & rule history).
 - **Local Password Authentication**:
   - Argon2id password hashing (`argon2-cffi`).
-  - Safe first-run `/setup` bootstrap (gated by a random one-time token generated on first boot into `/etc/avahi-ui/bootstrap.token` with `0600` perms, or created via `avahi-ui-ctl create-admin`). No default password ever exists.
+  - Safe first-run `/setup` bootstrap (gated by a random one-time token generated on first boot into `/etc/zerogate/bootstrap.token` with `0600` perms, or created via `zerogate-ctl create-admin`). No default password ever exists.
   - Sliding-window login rate limiting + lockout against brute force.
   - Server-side revocable sessions (token hashed with SHA-256 in DB), `HttpOnly`, `SameSite=Lax`, `Secure` (auto when behind HTTPS / `TRUST_PROXY_HEADERS`), and CSRF protection.
 - **OIDC Authentication** (Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Okta, Entra ID, Google, etc.):
@@ -164,7 +164,7 @@ Every commit, push, PR, and runtime component will be protected by **six layers*
   - Authorization Code Flow with **PKCE (`S256`)**, cryptographic `state`, and `nonce` validation.
   - ID Token signature & claim verification via cached provider JWKS (`iss`, `aud`, `exp`, `nonce`).
   - Configurable claim-to-role mapping (`admin_groups`, `viewer_groups`), user auto-provisioning, and side-by-side login UI.
-  - Safety guard: disabling local password login requires at least one verified OIDC admin login, and emergency CLI recovery (`avahi-ui-ctl enable-local-auth`) guarantees admins cannot permanently lock themselves out.
+  - Safety guard: disabling local password login requires at least one verified OIDC admin login, and emergency CLI recovery (`zerogate-ctl enable-local-auth`) guarantees admins cannot permanently lock themselves out.
 
 ---
 
@@ -216,7 +216,7 @@ Every commit, push, PR, and runtime component will be protected by **six layers*
 ## 7. Repository Structure
 
 ```text
-Avahi-Ui/
+zerogate/
 ├── .github/workflows/
 │   ├── security.yml              # gitleaks + trufflehog + bandit + pip-audit + npm audit + shellcheck
 │   └── ci.yml                    # pytest + ruff + mypy + vitest + tsc + vite build
@@ -235,8 +235,8 @@ Avahi-Ui/
 │   ├── alembic/versions/
 │   ├── app/
 │   │   ├── main.py               # FastAPI app, lifespan, security headers, SPA serving
-│   │   ├── config.py             # Pydantic settings & /etc/avahi-ui/master.key
-│   │   ├── cli.py                # avahi-ui-ctl admin CLI
+│   │   ├── config.py             # Pydantic settings & /etc/zerogate/master.key
+│   │   ├── cli.py                # zerogate-ctl admin CLI
 │   │   ├── db/                   # Async SQLAlchemy models, session, repositories, retention
 │   │   ├── auth/                 # Argon2id, sessions, CSRF, rate limiter, OIDC PKCE/JWKS
 │   │   ├── avahi/                # avahi-daemon.conf, static services/hosts, D-Bus browser, systemd, interfaces
@@ -257,9 +257,9 @@ Avahi-Ui/
 │   │   ├── install-lxc.sh        # Idempotent Debian 13 LXC installer
 │   │   └── create-ct.sh          # Optional Proxmox host pct create helper
 │   ├── systemd/
-│   │   └── avahi-ui.service      # Hardened systemd unit
+│   │   └── zerogate.service      # Hardened systemd unit
 │   ├── sudoers/
-│   │   └── avahi-ui              # Least-privilege avahi-daemon reload permissions
+│   │   └── zerogate              # Least-privilege avahi-daemon reload permissions
 │   └── caddy/
 │       └── Caddyfile.example     # Optional local HTTPS reverse proxy template
 ├── scripts/
@@ -275,15 +275,15 @@ Avahi-Ui/
 
 - **Recommended LXC resources**: Unprivileged Debian 13 (`debian-13-standard`) container, 1–2 vCPU, 512 MB RAM, 4 GB disk, `nesting=1` (optional), multiple vNICs (`net0`, `net1`, …) attached to each VLAN bridge to reflect/filter across.
 - **Zero Node.js in production**: Frontend builds to static assets served directly by FastAPI/Uvicorn.
-- **Least-privilege systemd unit (`avahi-ui.service`)**:
-  - Dedicated `avahi-ui` system user/group.
+- **Least-privilege systemd unit (`zerogate.service`)**:
+  - Dedicated `zerogate` system user/group.
   - `AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_NET_ADMIN` (for multicast UDP 5353 & optional scoped nftables).
-  - `ProtectSystem=strict`, `PrivateTmp=true`, `ReadWritePaths=/var/lib/avahi-ui /etc/avahi /etc/avahi-ui`.
+  - `ProtectSystem=strict`, `PrivateTmp=true`, `ReadWritePaths=/var/lib/zerogate /etc/avahi /etc/zerogate`.
   - Scoped sudoers/polkit rule allowing only `systemctl start|stop|restart|reload|status avahi-daemon`.
 - **Installer (`deploy/proxmox/install-lxc.sh`)**:
   - Installs Debian 13 packages (`avahi-daemon`, `avahi-utils`, `dbus`, `python3`, `python3-venv`, `nftables`, optional `caddy`).
-  - Creates `/opt/avahi-ui`, `/etc/avahi-ui` (`0750`), `/var/lib/avahi-ui` (`0750`), generates `/etc/avahi-ui/master.key` (`0600`) and first-run `/etc/avahi-ui/bootstrap.token` (`0600`).
-  - Installs and enables `avahi-daemon` and `avahi-ui.service`.
+  - Creates `/opt/zerogate`, `/etc/zerogate` (`0750`), `/var/lib/zerogate` (`0750`), generates `/etc/zerogate/master.key` (`0600`) and first-run `/etc/zerogate/bootstrap.token` (`0600`).
+  - Installs and enables `avahi-daemon` and `zerogate.service`.
 - **Documentation (`docs/proxmox-lxc.md`)**:
   - Multi-VLAN LXC NIC configuration, Proxmox Linux bridge multicast snooping / IGMP querier notes, Proxmox firewall rules (`UDP 5353`, UI port), and reverse proxy headers setup.
 
@@ -294,11 +294,11 @@ Avahi-Ui/
 | Phase | Scope | Verification Gate |
 | --- | --- | --- |
 | **Phase 0: Security Baseline** | Hardened `.gitignore`, `.gitleaks.toml`, `.pre-commit-config.yaml`, `.secrets.baseline`, `.githooks/pre-push`, `scripts/setup-dev-security.sh`, `scripts/check-secrets.sh`, `.github/workflows/security.yml` & `ci.yml`. | Install hooks, verify synthetic secret commit is blocked by `gitleaks` & `detect-secrets`, verify clean `scripts/check-secrets.sh` run. |
-| **Phase 1: Backend Core & Auth** | FastAPI skeleton, SQLite WAL + Alembic migrations, Argon2id local auth, first-run `/setup`, sessions/CSRF/rate-limiting, full OIDC (Discovery + PKCE + JWKS + encrypted client secret + group RBAC), log redaction middleware, `avahi-ui-ctl`. | `pytest` covering password auth, RBAC, CSRF, lockout, OIDC PKCE/JWKS mock IdP flow, secret encryption & response masking, `ruff` + `bandit`. |
+| **Phase 1: Backend Core & Auth** | FastAPI skeleton, SQLite WAL + Alembic migrations, Argon2id local auth, first-run `/setup`, sessions/CSRF/rate-limiting, full OIDC (Discovery + PKCE + JWKS + encrypted client secret + group RBAC), log redaction middleware, `zerogate-ctl`. | `pytest` covering password auth, RBAC, CSRF, lockout, OIDC PKCE/JWKS mock IdP flow, secret encryption & response masking, `ruff` + `bandit`. |
 | **Phase 2: Avahi Management** | `avahi-daemon.conf` parser/writer/diff/backup/rollback, static `/etc/avahi/services/*.service` XML validation, `/etc/avahi/hosts`, `dbus-fast` live browser + mockable dev adapter, LXC interface detection, allowlisted systemd control, `mdns_services` & `mdns_events` persistence. | `pytest` covering conf round-trip/rollback, XML validation, D-Bus/mock ingestion, interface parsing, and API endpoints. |
 | **Phase 3: mDNS Filtering, Reflector & History** | RFC 6762 DNS packet parser/builder, priority Rule Engine + Simulator, asyncio multi-interface Policy Reflector with loop prevention, Native `reflect-filters` sync mode, coalesced `rule_history`, `1m`/`1h` metrics rollups, SSE event bus, optional `nftables` module. | `pytest` with crafted mDNS wire packets verifying allow/block/log decisions, directional VLAN isolation, loop prevention, companion RR handling, history coalescing, and rollup queries. |
 | **Phase 4: React + TypeScript Web UI** | Vite/TS/Tailwind app: Login & Setup, Dashboard (KPIs, charts, live ticker), mDNS Management (live browser, history, daemon/config diff, static services/hosts), Rules (drag-and-drop builder, presets, simulator), Rule History (blocked/allowed audit + export), Settings (Users, OIDC + Test Discovery, Retention, Audit Log). | `tsc --noEmit`, `npm run build`, Vitest tests, FastAPI serving built SPA, live browser/API smoke verification. |
-| **Phase 5: Proxmox Debian 13 LXC Packaging** | `deploy/proxmox/install-lxc.sh`, `create-ct.sh`, `avahi-ui.service`, sudoers, `Caddyfile.example`, `docs/proxmox-lxc.md`, `README.md`. | `shellcheck` passes on all scripts, `systemd-analyze verify` on unit file, dry-run install verification on Debian 13. |
+| **Phase 5: Proxmox Debian 13 LXC Packaging** | `deploy/proxmox/install-lxc.sh`, `create-ct.sh`, `zerogate.service`, sudoers, `Caddyfile.example`, `docs/proxmox-lxc.md`, `README.md`. | `shellcheck` passes on all scripts, `systemd-analyze verify` on unit file, dry-run install verification on Debian 13. |
 | **Phase 6: Final Verification & Security Audit** | Full test suite (`pytest` + frontend build/tests), end-to-end smoke test (setup → login → add rule → simulate/replay mDNS → inspect blocked/allowed history & dashboard), full `gitleaks` + `detect-secrets` + `bandit` + `npm audit` scan. | Zero test failures, zero secret findings, zero high-severity lint/SAST issues. |
 
 ---

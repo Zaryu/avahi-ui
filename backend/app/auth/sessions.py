@@ -15,8 +15,8 @@ from app.config import Settings
 from app.db.database import ensure_utc, utcnow
 from app.db.models import Session, User
 
-SESSION_COOKIE_NAME = "avahi_ui_session"
-CSRF_COOKIE_NAME = "avahi_ui_csrf"
+SESSION_COOKIE_NAME = "zerogate_session"
+CSRF_COOKIE_NAME = "zerogate_csrf"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 
 

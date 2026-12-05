@@ -47,7 +47,7 @@ export function SetupPage() {
           <div>
             <h1 className="text-xl font-bold">Initial Setup</h1>
             <p className="text-xs text-slate-400">
-              Create the first administrator account for Avahi-UI
+              Create the first administrator account for ZeroGate
             </p>
           </div>
         </div>
@@ -61,7 +61,7 @@ export function SetupPage() {
             Retrieve the one-time token from your LXC container:
           </p>
           <code className="block bg-slate-950/70 rounded px-2 py-1 font-mono text-[11px] overflow-x-auto break-all">
-            cat /etc/avahi-ui/bootstrap.token
+            cat /etc/zerogate/bootstrap.token
           </code>
         </div>
 

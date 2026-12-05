@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Proxmox VE host helper: create an unprivileged Debian 13 LXC container for Avahi-UI
+# Proxmox VE host helper: create an unprivileged Debian 13 LXC container for ZeroGate
 # Run on the Proxmox VE host as root.
 #
 # Example:
-#   ./create-ct.sh --vmid 120 --hostname avahi-gateway \
+#   ./create-ct.sh --vmid 120 --hostname zerogate \
 #     --template local:vztmpl/debian-13-standard_13.0-1_amd64.tar.zst \
 #     --net "name=eth0,bridge=vmbr0,ip=192.168.10.2/24,gw=192.168.10.1" \
 #     --net "name=eth1,bridge=vmbr0,tag=20,ip=192.168.20.2/24" \
 #     --net "name=eth2,bridge=vmbr0,tag=30,ip=192.168.30.2/24"
 
 VMID=""
-HOSTNAME="avahi-ui"
+HOSTNAME="zerogate"
 STORAGE="local-lvm"
 TEMPLATE=""
 CORES="1"

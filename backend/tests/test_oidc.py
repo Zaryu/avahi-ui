@@ -121,7 +121,7 @@ async def test_oidc_pkce_flow_encrypted_secret_and_local_disable_guard(
     idp_secret = make_test_secret("OidcSecret")
     idp = _MockIdp(
         issuer="https://idp.example.internal/oidc",
-        client_id="avahi-ui-client",
+        client_id="zerogate-client",
         client_secret=idp_secret,
     )
     app = create_app(test_settings, oidc_transport=idp.transport())

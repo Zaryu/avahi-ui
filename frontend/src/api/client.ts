@@ -52,7 +52,7 @@ export function getCsrfToken(): string | null {
   if (typeof document !== "undefined") {
     const match = document.cookie
       .split("; ")
-      .find((part) => part.startsWith("avahi_ui_csrf="));
+      .find((part) => part.startsWith("zerogate_csrf="));
     if (match) {
       return decodeURIComponent(match.split("=").slice(1).join("="));
     }

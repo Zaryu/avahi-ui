@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 async def serve_forever(settings: Settings | None = None) -> None:
-    """Start Avahi-UI Uvicorn server and rebind sockets dynamically when requested."""
+    """Start ZeroGate Uvicorn server and rebind sockets dynamically when requested."""
     cfg = settings or get_settings()
     cfg.ensure_directories()
     await run_migrations(cfg.resolved_db_url)
@@ -37,7 +37,7 @@ async def serve_forever(settings: Settings | None = None) -> None:
         bind_result = await bind_web_ui_sockets_with_retry(cfg, web_cfg)
         for warning in bind_result.warnings:
             logger.warning("Web UI listener warning: %s", warning)
-        logger.info("Binding Avahi-UI Web UI on: %s", ", ".join(bind_result.active_bindings))
+        logger.info("Binding ZeroGate Web UI on: %s", ", ".join(bind_result.active_bindings))
 
         controller = WebUiServerController()
         app = create_app(cfg, web_ui_controller=controller)
@@ -63,11 +63,11 @@ async def serve_forever(settings: Settings | None = None) -> None:
 
         if not controller.rebind_requested:
             break
-        logger.info("Rebinding Avahi-UI Web UI HTTP listeners with updated interface settings...")
+        logger.info("Rebinding ZeroGate Web UI HTTP listeners with updated interface settings...")
 
 
 def main() -> int:
-    """Entry point for the Avahi-UI HTTP server process."""
+    """Entry point for the ZeroGate HTTP server process."""
     logging.basicConfig(level=logging.INFO)
     asyncio.run(serve_forever())
     return 0

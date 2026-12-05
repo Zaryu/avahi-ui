@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Avahi-UI backend tests."""
+"""Shared pytest fixtures for ZeroGate backend tests."""
 
 from __future__ import annotations
 

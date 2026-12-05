@@ -66,7 +66,7 @@ SECTIONS_SCHEMA: dict[str, dict[str, str]] = {
     },
 }
 
-DEFAULT_AVAHI_CONF = """# Managed by Avahi-UI
+DEFAULT_AVAHI_CONF = """# Managed by ZeroGate
 [server]
 use-ipv4=yes
 use-ipv6=yes
@@ -179,7 +179,7 @@ def validate_avahi_sections(sections: dict[str, dict[str, str]]) -> dict[str, di
 def render_avahi_conf(sections: dict[str, dict[str, str]]) -> str:
     """Render normalized sections back into avahi-daemon.conf format."""
     validated = validate_avahi_sections(sections)
-    lines = ["# Managed by Avahi-UI", ""]
+    lines = ["# Managed by ZeroGate", ""]
     for section in SECTIONS_SCHEMA:
         lines.append(f"[{section}]")
         entries = validated.get(section, {})

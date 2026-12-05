@@ -141,9 +141,9 @@ def test_cli_admin_lifecycle(tmp_path: Path, monkeypatch: object) -> None:
     data_dir = tmp_path / "data"
     config_dir = tmp_path / "config"
     avahi_dir = tmp_path / "avahi"
-    monkeypatch.setenv("AVAHI_UI_DATA_DIR", str(data_dir))  # type: ignore[attr-defined]
-    monkeypatch.setenv("AVAHI_UI_CONFIG_DIR", str(config_dir))  # type: ignore[attr-defined]
-    monkeypatch.setenv("AVAHI_UI_AVAHI_DIR", str(avahi_dir))  # type: ignore[attr-defined]
+    monkeypatch.setenv("ZEROGATE_DATA_DIR", str(data_dir))  # type: ignore[attr-defined]
+    monkeypatch.setenv("ZEROGATE_CONFIG_DIR", str(config_dir))  # type: ignore[attr-defined]
+    monkeypatch.setenv("ZEROGATE_AVAHI_DIR", str(avahi_dir))  # type: ignore[attr-defined]
 
     pw1 = make_test_secret("Cli1")
     pw2 = make_test_secret("Cli2")
@@ -154,3 +154,12 @@ def test_cli_admin_lifecycle(tmp_path: Path, monkeypatch: object) -> None:
     assert cli_main(["enable-local-auth"]) == 0
     cfg = Settings(data_dir=data_dir, config_dir=config_dir, avahi_dir=avahi_dir)
     assert cfg.resolved_db_path.is_file()
+
+
+def test_settings_env_prefix_precedence(monkeypatch: object) -> None:
+    monkeypatch.delenv("ZEROGATE_PORT", raising=False)  # type: ignore[attr-defined]
+    monkeypatch.setenv("AVAHI_UI_PORT", "9090")  # type: ignore[attr-defined]
+    assert Settings().port == 9090
+
+    monkeypatch.setenv("ZEROGATE_PORT", "7070")  # type: ignore[attr-defined]
+    assert Settings().port == 7070

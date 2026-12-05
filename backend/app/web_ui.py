@@ -68,7 +68,7 @@ class WebUiBindingConfig:
             try:
                 return normalize_web_ui_config(False, env_ifaces, True)
             except ValueError:
-                logger.warning("Ignoring invalid AVAHI_UI_WEB_INTERFACES value: %r", env_spec)
+                logger.warning("Ignoring invalid ZEROGATE_WEB_INTERFACES value: %r", env_spec)
 
         return cls(bind_all=True, interfaces=[], allow_loopback=True)
 
@@ -367,8 +367,8 @@ def bind_web_ui_sockets(
         fallback_socks, fallback_labels = _bind_loopback_fallback(current_port)
         warnings.append(
             "None of the configured Web UI interfaces could be bound. Falling back to "
-            "loopback (lo) only. Run 'avahi-ui-ctl reset-web-interface && systemctl "
-            "restart avahi-ui' inside the LXC to restore access."
+            "loopback (lo) only. Run 'zerogate-ctl reset-web-interface && systemctl "
+            "restart zerogate' inside the LXC to restore access."
         )
         return BindResult(
             sockets=fallback_socks,
@@ -449,5 +449,5 @@ class WebUiServerController:
             if self._server is not None:
                 self._server.should_exit = True
 
-        self._rebind_task = asyncio.create_task(_trigger(), name="avahi-ui-web-rebind")
+        self._rebind_task = asyncio.create_task(_trigger(), name="zerogate-web-rebind")
         return True

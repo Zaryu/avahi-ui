@@ -1,4 +1,4 @@
-"""Optional scoped kernel nftables helper (table inet avahi_ui only)."""
+"""Optional scoped kernel nftables helper (table inet zerogate only)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import shutil
 
 
 class NftablesController:
-    """Manages an isolated nftables table 'inet avahi_ui' for hard source IP blocking."""
+    """Manages an isolated nftables table 'inet zerogate' for hard source IP blocking."""
 
-    TABLE_NAME = "avahi_ui"
+    TABLE_NAME = "zerogate"
 
     def __init__(self, *, mock_system: bool = False) -> None:
         self.mock_system = mock_system
@@ -43,7 +43,7 @@ class NftablesController:
         )
 
     async def sync_blocked_cidrs(self, cidrs: list[str]) -> dict[str, object]:
-        """Replace table inet avahi_ui ingress mDNS drop rules safely."""
+        """Replace table inet zerogate ingress mDNS drop rules safely."""
         validated: list[str] = []
         for raw in cidrs:
             net = ipaddress.ip_network(raw.strip(), strict=False)

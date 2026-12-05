@@ -3,9 +3,9 @@ requires = ["setuptools>=69.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "avahi-ui"
+name = "zerogate"
 version = "0.1.0"
-description = "Web UI and mDNS policy reflector for Avahi on Debian 13 Proxmox LXC"
+description = "Cross-VLAN mDNS Repeater Firewall & Service Discovery Console for Debian 13 Proxmox LXC"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
@@ -36,8 +36,8 @@ dev = [
 ]
 
 [project.scripts]
-avahi-ui-ctl = "app.cli:main"
-avahi-ui-server = "app.server:main"
+zerogate-ctl = "app.cli:main"
+zerogate-server = "app.server:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

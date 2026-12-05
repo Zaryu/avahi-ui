@@ -1,4 +1,4 @@
-"""Administrative recovery and setup CLI (avahi-ui-ctl)."""
+"""Administrative recovery and setup CLI (zerogate-ctl)."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ async def _cmd_create_admin(settings: Settings, username: str, password: str | N
             db.add(user)
             db.add(
                 AuditLog(
-                    actor_username="cli:avahi-ui-ctl",
+                    actor_username="cli:zerogate-ctl",
                     event_type="admin_created",
                     target=user.username,
                     details_json={"source": "cli"},
@@ -91,7 +91,7 @@ async def _cmd_reset_password(settings: Settings, username: str, password: str |
             user.is_active = True
             db.add(
                 AuditLog(
-                    actor_username="cli:avahi-ui-ctl",
+                    actor_username="cli:zerogate-ctl",
                     event_type="password_reset",
                     target=user.username,
                     details_json={"source": "cli"},
@@ -113,7 +113,7 @@ async def _cmd_enable_local_auth(settings: Settings) -> int:
             await db.execute(update(OidcProvider).values(disable_local_login=False))
             db.add(
                 AuditLog(
-                    actor_username="cli:avahi-ui-ctl",
+                    actor_username="cli:zerogate-ctl",
                     event_type="enable_local_auth",
                     target="oidc_providers",
                     details_json={"disable_local_login": False},
@@ -167,7 +167,7 @@ async def _cmd_set_web_interface(
             await save_web_ui_settings(db, cfg)
             db.add(
                 AuditLog(
-                    actor_username="cli:avahi-ui-ctl",
+                    actor_username="cli:zerogate-ctl",
                     event_type="web_ui_settings_updated",
                     target="app_settings",
                     details_json=cfg.to_dict(),
@@ -182,7 +182,7 @@ async def _cmd_set_web_interface(
     else:
         targets = ", ".join([*cfg.interfaces, *(["lo"] if cfg.allow_loopback else [])])
         print(f"Web UI interface binding restricted to: {targets}")
-    print("Restart avahi-ui to apply: systemctl restart avahi-ui")
+    print("Restart zerogate to apply: systemctl restart zerogate")
     return 0
 
 
@@ -191,7 +191,7 @@ async def _cmd_reset_web_interface(settings: Settings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="avahi-ui-ctl", description="Avahi-UI management CLI")
+    parser = argparse.ArgumentParser(prog="zerogate-ctl", description="ZeroGate management CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_create = sub.add_parser("create-admin", help="Create a local administrator account")
