@@ -30,10 +30,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
 
-      - name: TruffleHog secret scan
-        uses: trufflesecurity/trufflehog@main
-        with:
-          extra_args: --results=verified
+      - name: TruffleHog secret scan (tracked files)
+        run: |
+          TMP_SCAN=$(mktemp -d)
+          trap 'rm -rf "$TMP_SCAN"' EXIT
+          git archive --format=tar HEAD | tar -x -C "$TMP_SCAN"
+          docker run --rm -v "$TMP_SCAN:/scan:ro" \
+            ghcr.io/trufflesecurity/trufflehog:latest \
+            filesystem /scan \
+            --results=verified \
+            --fail \
+            --no-update \
+            --github-actions
 
       - name: Set up Python for detect-secrets
         uses: actions/setup-python@v7
