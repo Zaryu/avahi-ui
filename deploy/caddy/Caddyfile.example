@@ -1,0 +1,13 @@
+# Optional Caddy HTTPS reverse proxy for Avahi-UI
+# Copy to /etc/caddy/Caddyfile and replace avahi-ui.lan.internal with your hostname.
+
+avahi-ui.lan.internal {
+    tls internal
+
+    reverse_proxy 127.0.0.1:8080 {
+        # Required for Server-Sent Events (/api/v1/stream)
+        flush_interval -1
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+    }
+}

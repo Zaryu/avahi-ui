@@ -1,0 +1,108 @@
+# Deploying Avahi-UI on Proxmox VE (Debian 13 LXC)
+
+This guide covers creating an unprivileged Debian 13 (Trixie) LXC container on Proxmox VE, attaching multiple VLAN bridges, configuring multicast snooping, and securing the Web UI behind a reverse proxy or local TLS.
+
+---
+
+## 1. Container Sizing & Template
+
+- **OS Template**: Debian 13 (`debian-13-standard`)
+- **Type**: Unprivileged LXC (`unprivileged=1`, `nesting=1`)
+- **CPU / RAM / Disk**: 1 vCPU, 512 MB RAM, 4 GB rootfs (2 vCPU / 1 GB RAM if hosting busy networks with dozens of IoT devices)
+
+Update templates on your Proxmox host:
+
+```bash
+pveam update
+pveam available --section system | grep debian-13
+pveam download local debian-13-standard_13.x-1_amd64.tar.zst
+```
+
+---
+
+## 2. Multi-VLAN LXC Network Setup
+
+An mDNS reflector bridges multicast (`224.0.0.251:5353` IPv4 / `ff02::fb:5353` IPv6) between subnets/VLANs. Attach one vNIC (`net0`, `net1`, `net2`, …) in the LXC for each VLAN you want Avahi-UI to observe and filter.
+
+Example using [`create-ct.sh`](../deploy/proxmox/create-ct.sh) on the Proxmox host:
+
+```bash
+./deploy/proxmox/create-ct.sh \
+  --vmid 120 \
+  --hostname avahi-gateway \
+  --template local:vztmpl/debian-13-standard_13.0-1_amd64.tar.zst \
+  --net "name=eth0,bridge=vmbr0,ip=192.168.10.2/24,gw=192.168.10.1" \
+  --net "name=eth1,bridge=vmbr0,tag=20,ip=192.168.20.2/24" \
+  --net "name=eth2,bridge=vmbr0,tag=30,ip=192.168.30.2/24"
+```
+
+> **Note**: Do **not** configure default gateways on secondary VLAN NICs (`eth1`, `eth2`); only the management/LAN NIC (`eth0`) needs a default route.
+
+---
+
+## 3. Linux Bridge Multicast Snooping & IGMP Querier Notes
+
+If you use VLAN-aware Proxmox Linux bridges (`vmbr0`) with IGMP snooping enabled and mDNS announcements fail to cross physical switch ports or VM bridges:
+
+1. Ensure your router/switch runs an **IGMPv2/v3 Querier** on each VLAN, **or** disable multicast snooping on the Proxmox bridge if needed:
+   ```bash
+   # Check current setting on Proxmox host:
+   cat /sys/class/net/vmbr0/bridge/multicast_snooping
+   ```
+2. On Proxmox SDN or Open vSwitch setups, verify multicast flooding is permitted on the VLAN bridge ports.
+
+---
+
+## 4. Proxmox VE Firewall Rules
+
+If the Proxmox Datacenter / LXC Firewall is enabled:
+
+| Direction | Protocol | Port | Source / Notes |
+| --- | --- | --- | --- |
+| **IN** | UDP | `5353` | Multicast `224.0.0.251/32` & `ff02::fb/128` on all reflected VLAN NICs |
+| **OUT** | UDP | `5353` | Multicast `224.0.0.251/32` & `ff02::fb/128` on all reflected VLAN NICs |
+| **IN** | TCP | `8080` (or `443` with Caddy) | Management LAN / Reverse Proxy IP only (block from IoT & Guest VLANs!) |
+
+---
+
+## 5. Inside the Debian 13 LXC: Install Avahi-UI
+
+Enter the container (`pct enter 120`), clone the repository, and run the idempotent installer:
+
+```bash
+git clone https://github.com/Zaryu/avahi-ui.git
+cd avahi-ui
+sudo ./deploy/proxmox/install-lxc.sh
+```
+
+Or with local HTTPS via Caddy:
+
+```bash
+sudo ./deploy/proxmox/install-lxc.sh --with-caddy --domain avahi-ui.lan.internal
+```
+
+### First-Run Administrator Bootstrap
+
+Retrieve the generated one-time setup token inside the LXC:
+
+```bash
+sudo cat /etc/avahi-ui/bootstrap.token
+```
+
+Open `http://<lxc-ip>:8080/setup` (or `https://avahi-ui.lan.internal/setup`), paste the token, and create your administrator account. The bootstrap token file is automatically deleted once setup completes.
+
+---
+
+## 6. Reverse Proxy (Traefik / Nginx / Caddy) & OIDC Notes
+
+When placing Avahi-UI behind an external reverse proxy:
+
+1. Set `AVAHI_UI_TRUST_PROXY_HEADERS=true` in `/etc/avahi-ui/config.env` and restart `avahi-ui`.
+2. Ensure your proxy forwards `X-Forwarded-Proto` and `X-Forwarded-For` and disables response buffering for `/api/v1/stream` (SSE). See [`deploy/caddy/Caddyfile.example`](../deploy/caddy/Caddyfile.example).
+3. Configure your OIDC provider (Authentik, Authelia, Keycloak, Pocket ID, etc.) redirect URI to:
+   `https://<your-avahi-ui-domain>/api/v1/auth/oidc/callback`
+4. Keep local login enabled until you verify an OIDC admin login succeeds. If you ever lock yourself out after disabling local login, run inside the LXC:
+   ```bash
+   sudo avahi-ui-ctl enable-local-auth
+   sudo avahi-ui-ctl reset-password --username admin
+   ```

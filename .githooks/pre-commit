@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR=$(git rev-parse --show-toplevel)
+cd "$ROOT_DIR"
+
+./scripts/check-sensitive-filenames.sh --staged
+
+gitleaks protect --staged --config .gitleaks.toml --redact --verbose
+
+DETECT_SECRETS_HOOK=""
+if [ -x "$ROOT_DIR/backend/.venv/bin/detect-secrets-hook" ]; then
+  DETECT_SECRETS_HOOK="$ROOT_DIR/backend/.venv/bin/detect-secrets-hook"
+elif command -v detect-secrets-hook >/dev/null 2>&1; then
+  DETECT_SECRETS_HOOK="$(command -v detect-secrets-hook)"
+fi
+
+if [ -n "$DETECT_SECRETS_HOOK" ] && [ -f "$ROOT_DIR/.secrets.baseline" ]; then
+  mapfile -t STAGED_FILES < <(git diff --cached --name-only --diff-filter=ACMR)
+  if [ "${#STAGED_FILES[@]}" -gt 0 ]; then
+    "$DETECT_SECRETS_HOOK" --baseline "$ROOT_DIR/.secrets.baseline" "${STAGED_FILES[@]}"
+  fi
+fi

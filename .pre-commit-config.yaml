@@ -1,0 +1,39 @@
+repos:
+  - repo: local
+    hooks:
+      - id: sensitive-filenames
+        name: Block sensitive filenames
+        entry: ./scripts/check-sensitive-filenames.sh --staged
+        language: system
+        pass_filenames: false
+
+      - id: gitleaks-staged
+        name: Gitleaks staged secret scan
+        entry: gitleaks protect --staged --config .gitleaks.toml --redact --verbose
+        language: system
+        pass_filenames: false
+
+      - id: detect-secrets-staged
+        name: Detect-secrets baseline check
+        entry: bash -c 'if [ -x backend/.venv/bin/detect-secrets-hook ]; then exec backend/.venv/bin/detect-secrets-hook --baseline .secrets.baseline "$@"; fi' --
+        language: system
+        types: [text]
+        exclude: ^\.secrets\.baseline$
+
+      - id: ruff-backend
+        name: Ruff lint (backend)
+        entry: bash -c 'if [ -x backend/.venv/bin/ruff ]; then exec backend/.venv/bin/ruff check "$@"; fi' --
+        language: system
+        files: ^backend/.*\.py$
+
+      - id: bandit-backend
+        name: Bandit SAST (backend)
+        entry: bash -c 'if [ -x backend/.venv/bin/bandit ]; then exec backend/.venv/bin/bandit -ll -q "$@"; fi' --
+        language: system
+        files: ^backend/app/.*\.py$
+
+      - id: shellcheck-scripts
+        name: ShellCheck scripts
+        entry: shellcheck
+        language: system
+        files: ^(scripts/.*\.sh|\.githooks/.*|deploy/.*\.sh)$

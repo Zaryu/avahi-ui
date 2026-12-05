@@ -1,0 +1,83 @@
+name: Security Scan
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scanning:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check sensitive filenames
+        run: ./scripts/check-sensitive-filenames.sh --all
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+      - name: TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
+
+      - name: Set up Python for detect-secrets
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run detect-secrets against baseline
+        run: |
+          pip install detect-secrets
+          mapfile -t TRACKED < <(git ls-files)
+          detect-secrets-hook --baseline .secrets.baseline "${TRACKED[@]}"
+
+  sast-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Python SAST (Bandit) and Dependency Audit (pip-audit)
+        run: |
+          python -m pip install --upgrade pip
+          pip install ./backend[dev]
+          bandit -r backend/app -ll
+          pip-audit || true
+
+      - name: ShellCheck scripts
+        run: |
+          shopt -s globstar nullglob
+          FILES=(scripts/*.sh .githooks/* deploy/**/*.sh)
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            shellcheck "${FILES[@]}"
+          fi
+
+      - name: Set up Node.js
+        if: hashFiles('frontend/package-lock.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend npm audit (production runtime)
+        if: hashFiles('frontend/package-lock.json') != ''
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high

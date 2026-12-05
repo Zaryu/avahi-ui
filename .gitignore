@@ -1,0 +1,49 @@
+# Git metadata
+.git/
+
+# Secrets, keys, and local credentials (never commit)
+.env
+.env.*
+!.env.example
+*.credentials
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.jks
+master.key
+bootstrap.token
+secrets/
+
+# Databases & local state
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.db-wal
+*.db-shm
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend build artifacts
+node_modules/
+frontend/dist/
+backend/app/static/
+
+# OS / Editor / Backups
+.DS_Store
+*.log
+*.bak

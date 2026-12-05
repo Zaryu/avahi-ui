@@ -1,0 +1,37 @@
+[Unit]
+Description=Avahi-UI mDNS Management & Policy Reflector Web Console
+Documentation=https://github.com/Zaryu/avahi-ui
+After=network-online.target dbus.service avahi-daemon.service
+Wants=network-online.target avahi-daemon.service
+
+[Service]
+Type=simple
+User=avahi-ui
+Group=avahi-ui
+WorkingDirectory=/opt/avahi-ui/backend
+Environment="PYTHONUNBUFFERED=1"
+Environment="AVAHI_UI_HOST=0.0.0.0"
+Environment="AVAHI_UI_PORT=8080"
+EnvironmentFile=-/etc/avahi-ui/config.env
+ExecStart=/opt/avahi-ui/venv/bin/uvicorn app.main:app --host ${AVAHI_UI_HOST} --port ${AVAHI_UI_PORT}
+Restart=on-failure
+RestartSec=3
+
+# Capabilities for multicast UDP 5353 sockets and optional scoped nftables
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+
+# Filesystem and process hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/avahi-ui /etc/avahi /etc/avahi-ui
+
+[Install]
+WantedBy=multi-user.target
